@@ -1,4 +1,6 @@
 import "./styles.css";
+import "katex/dist/katex.min.css";
+import { renderToString } from "katex";
 import { defaultCatalog, defaultMission } from "./data/catalog";
 import {
   G0,
@@ -197,37 +199,37 @@ function renderShell(): void {
             <div class="formula-grid">
               ${formulaCard(
                 "Atmosphaere",
-                "T = Tb + L * (z - zb); rho = p * M_air / (R * T)",
+                String.raw`T(z)=T_b+L\,(z-z_b)\qquad \rho(z)=\frac{p(z)\,M_{\mathrm{air}}}{R\,T(z)}`,
                 "ISA-Schichten liefern Temperatur, Druck und Dichte je Hoehe."
               )}
               ${formulaCard(
                 "Gasmenge",
-                "n = p0 * V0 / (R * T0); V(z) = n * R * T(z) / p(z)",
+                String.raw`n=\frac{p_0\,V_0}{R\,T_0}\qquad V(z)=\frac{n\,R\,T(z)}{p(z)}`,
                 "Startfuellung bestimmt die Stoffmenge; in der Hoehe expandiert das Gas ideal."
               )}
               ${formulaCard(
                 "Ballongeometrie",
-                "V = pi / 6 * d^3; d = cbrt(6 * V / pi)",
+                String.raw`V=\frac{\pi}{6}d^3\qquad d=\sqrt[3]{\frac{6V}{\pi}}`,
                 "Der Ballon wird als Kugel angenaehert."
               )}
               ${formulaCard(
                 "Nettoauftrieb",
-                "Frei = rho_air(z) * V(z) - m_gas - m_dry * (1 + safety)",
+                String.raw`m_{\mathrm{frei}}(z)=\rho_{\mathrm{air}}(z)V(z)-m_{\mathrm{gas}}-m_{\mathrm{dry}}(1+s)`,
                 "Freier Auftrieb wird als Massenaequivalent in kg ausgewiesen."
               )}
               ${formulaCard(
                 "Aufstiegsrate",
-                "v = sqrt(2 * Frei * g / (Cd * rho_air * A))",
+                String.raw`v(z)=\sqrt{\frac{2\,m_{\mathrm{frei}}(z)\,g_0}{C_d\,\rho_{\mathrm{air}}(z)\,A(z)}}`,
                 "Terminalgeschwindigkeit aus Auftrieb und quadratischem Widerstand."
               )}
               ${formulaCard(
                 "Zielfunktion",
-                "Kosten = Ballon + GasHandling + V0 * Gaspreis",
+                String.raw`C_{\mathrm{total}}=C_{\mathrm{ballon}}+C_{\mathrm{handling}}+V_0\,C_{\mathrm{gas/m^3}}`,
                 "Pro Kombination wird die kleinste machbare Fuellung gesucht."
               )}
               ${formulaCard(
                 "Winddrift",
-                "x = v_tail * t; y = v_cross * t; r = sqrt(x^2 + y^2)",
+                String.raw`x=v_{\mathrm{tail}}t\qquad y=v_{\mathrm{cross}}t\qquad r=\sqrt{x^2+y^2}`,
                 "Ruecken- und Seitenwind werden als konstante horizontale Driftkomponenten gerechnet."
               )}
             </div>
@@ -1112,11 +1114,19 @@ function kpiCard(label: string, id: string, value: string): string {
 function formulaCard(title: string, formula: string, detail: string): string {
   return `
     <article class="formula-card">
-      <strong>${title}</strong>
-      <code>${escapeHtml(formula)}</code>
-      <span>${detail}</span>
+      <strong>${escapeHtml(title)}</strong>
+      <div class="formula-render">${renderFormula(formula)}</div>
+      <span>${escapeHtml(detail)}</span>
     </article>
   `;
+}
+
+function renderFormula(formula: string): string {
+  return renderToString(formula, {
+    displayMode: true,
+    throwOnError: false,
+    strict: "ignore"
+  });
 }
 
 function valueGrid(items: [string, string][]): string {

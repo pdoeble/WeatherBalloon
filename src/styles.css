@@ -286,7 +286,7 @@ h2 {
 }
 
 .formula-card strong,
-.formula-card code,
+.formula-card .formula-render,
 .formula-card span,
 .model-card strong,
 .model-card span,
@@ -295,12 +295,26 @@ h2 {
   display: block;
 }
 
-.formula-card code {
+.formula-card .formula-render {
+  min-height: 74px;
   margin: 10px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfcfd;
+  padding: 8px;
+}
+
+.formula-card .katex-display {
+  margin: 0;
+}
+
+.formula-card .katex {
   color: var(--accent-dark);
-  font-family: "Cascadia Code", "Fira Code", Consolas, monospace;
-  font-size: 0.86rem;
-  white-space: normal;
+  font-size: 1.04rem;
 }
 
 .formula-card span,
