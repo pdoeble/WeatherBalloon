@@ -63,11 +63,17 @@ V(z) = n * R * T(z) / p(z)
 d(z) = cbrt(6 * V(z) / pi)
 ```
 
-Die effektive molare Masse des Gases beruecksichtigt Reinheit:
+Die effektive molare Masse des Gases wird primaer aus den Volumen-/Molanteilen der Komponenten berechnet:
+
+```text
+M_gas_eff = sum(component.volume_fraction * component.molar_mass)
+m_gas = n * M_gas_eff
+```
+
+Fuer alte oder importierte Kataloge ohne `components` bleibt die bisherige Reinheitsnaeherung als Fallback gueltig:
 
 ```text
 M_gas_eff = purity * M_gas + (1 - purity) * M_air
-m_gas = n * M_gas_eff
 ```
 
 ## 4. Massen und Auftrieb
@@ -146,14 +152,21 @@ Wenn dieses Volumen die Mission nicht schafft, wird die Kombination verworfen. S
 V0_best = smallest feasible V0 in [V0_min, V0_max]
 ```
 
-Die Zielfunktion lautet:
+Die Zielfunktion nutzt das glatte lineare Gas-Kostenmodell:
 
 ```text
-gas_cost = gas_handling_cost + V0_best * gas_cost_per_m3
-total_cost = balloon_cost + gas_cost
+gas_cost_smooth = gas_handling_cost + V0_best * gas_cost_per_m3
+total_cost = balloon_cost + gas_cost_smooth
 ```
 
-Alle gueltigen Kandidaten werden nach `total_cost` sortiert.
+Zusaetzlich wird, falls Preisproben vorhanden sind, ein realistischeres Package-Modell berechnet:
+
+```text
+gas_cost_package = min over samples(ceil(V0_best / sample_volume_m3) * sample_price_eur)
+total_cost_package = balloon_cost + gas_cost_package
+```
+
+Alle gueltigen Kandidaten werden nach dem Smooth-`total_cost` sortiert. Package-Kosten sind eine Beschaffungsanzeige, nicht die Optimierer-Zielfunktion.
 
 ## 10. Nicht modelliert
 
@@ -161,4 +174,4 @@ Alle gueltigen Kandidaten werden nach `total_cost` sortiert.
 - Temperaturdifferenz zwischen Gas und Umgebung.
 - Ballon-Alterung, Chargentoleranzen, Feuchte und UV-Einfluss.
 - Fallschirm, Tracker, Nutzlasttraeger und Startprozedur jenseits der Riggingmasse.
-- Reale Lieferantenpreise, Flaschenmiete und Gasverlust beim Fuellen.
+- Flaschenmiete, Versand, Gasverlust beim Fuellen und verbindliche Lieferantenangebote.

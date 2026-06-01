@@ -1,8 +1,15 @@
 import type { AtmosphereModel, AtmosphereSample } from "./types";
 
 export const G0 = 9.80665;
-export const MOLAR_MASS_AIR_KG_PER_MOL = 0.0289644;
+export const STANDARD_PRESSURE_PA = 101325;
+export const STANDARD_TEMPERATURE_K = 288.15;
+export const MOLAR_MASS_AIR_KG_PER_MOL = 0.0289652;
 export const R_UNIVERSAL = 8.314462618;
+export const R_AIR = 287.05287;
+export const GAMMA_AIR = 1.4;
+const SUTHERLAND_MU0 = 1.716e-5;
+const SUTHERLAND_T0_K = 273.15;
+const SUTHERLAND_S_K = 110.4;
 
 export interface AtmosphereLayer {
   topM: number;
@@ -81,11 +88,19 @@ function evaluateLayer(
           (-G0 * MOLAR_MASS_AIR_KG_PER_MOL) / (R_UNIVERSAL * lapseRateKPerM)
         );
   const densityKgM3 = (pressurePa * MOLAR_MASS_AIR_KG_PER_MOL) / (R_UNIVERSAL * temperatureK);
+  const speedOfSoundMps = Math.sqrt(GAMMA_AIR * R_AIR * temperatureK);
+  const dynamicViscosityPaS =
+    SUTHERLAND_MU0 *
+    Math.pow(temperatureK / SUTHERLAND_T0_K, 1.5) *
+    ((SUTHERLAND_T0_K + SUTHERLAND_S_K) / (temperatureK + SUTHERLAND_S_K));
 
   return {
     altitudeM,
     temperatureK,
     pressurePa,
-    densityKgM3
+    densityKgM3,
+    speedOfSoundMps,
+    dynamicViscosityPaS,
+    kinematicViscosityM2S: dynamicViscosityPaS / densityKgM3
   };
 }

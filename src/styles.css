@@ -204,7 +204,7 @@ h2 {
 
 .tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
   padding: 6px;
   border: 1px solid var(--line);
@@ -265,6 +265,7 @@ h2 {
 
 .chart-panel,
 .model-panel,
+.source-panel,
 .split .panel {
   padding: 18px;
 }
@@ -285,9 +286,9 @@ h2 {
   padding: 14px;
 }
 
-.formula-card strong,
-.formula-card .formula-render,
-.formula-card span,
+.formula-card > strong,
+.formula-card > .formula-render,
+.formula-card > span,
 .model-card strong,
 .model-card span,
 .check strong,
@@ -312,12 +313,41 @@ h2 {
   margin: 0;
 }
 
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.model-card .tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: white;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 0 8px;
+}
+
+.warning-list {
+  display: grid;
+  gap: 5px;
+  margin: 10px 0 0;
+  padding-left: 18px;
+  color: var(--warning);
+  font-size: 0.78rem;
+}
+
 .formula-card .katex {
   color: var(--accent-dark);
   font-size: 1.04rem;
 }
 
-.formula-card span,
+.formula-card > span,
 .check span {
   color: var(--muted);
 }
@@ -420,10 +450,17 @@ h2 {
   background: #fbfcfd;
 }
 
-#trajectory-chart {
+#trajectory-chart,
+#glide-chart,
+#design-space-chart,
+#glider-profile-chart {
   display: block;
   width: 100%;
   height: 320px;
+}
+
+#design-space-chart {
+  height: 340px;
 }
 
 .chart-bg {
@@ -433,6 +470,11 @@ h2 {
 .axis {
   stroke: #667085;
   stroke-width: 1.2;
+}
+
+.grid-line {
+  stroke: #d7dde5;
+  stroke-width: 1;
 }
 
 .target-line {
@@ -449,10 +491,170 @@ h2 {
   stroke-width: 4;
 }
 
+.glide-line {
+  stroke: var(--accent);
+}
+
+.profile-line {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.4;
+}
+
+.profile-mach {
+  stroke: var(--warning);
+}
+
+.profile-re {
+  stroke: var(--danger);
+}
+
+.heat-cell {
+  stroke: #ffffff;
+  stroke-width: 1;
+}
+
+.design-current {
+  fill: none;
+  stroke: #111827;
+  stroke-width: 2.5;
+}
+
 .axis-label,
-.tick {
+.tick,
+.isoline-label {
   fill: var(--muted);
   font-size: 13px;
+}
+
+.cost-isoline {
+  stroke: var(--warning);
+  stroke-dasharray: 6 6;
+  stroke-width: 1.4;
+}
+
+.source-controls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.source-controls .field {
+  grid-template-columns: 1fr;
+}
+
+.source-plot-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 240px);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.source-chart-wrap {
+  min-height: 430px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fbfcfd;
+}
+
+#source-scatter-chart {
+  display: block;
+  width: 100%;
+  height: 430px;
+}
+
+.source-point {
+  stroke: white;
+  stroke-width: 2;
+  fill-opacity: 0.88;
+}
+
+.source-legend,
+.source-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfcfd;
+  padding: 12px;
+}
+
+.source-legend {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.legend-title {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 0.86rem;
+}
+
+.legend-item i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid rgb(0 0 0 / 12%);
+}
+
+.numeric-legend {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  height: 12px;
+  overflow: hidden;
+  border-radius: 999px;
+}
+
+.legend-range,
+.legend-note {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.legend-note {
+  justify-content: flex-start;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.source-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.source-card {
+  display: grid;
+  gap: 8px;
+}
+
+.source-card strong,
+.source-card span,
+.source-card small {
+  display: block;
+}
+
+.source-card span,
+.source-card small {
+  color: var(--muted);
+}
+
+a {
+  color: var(--info);
 }
 
 .metric-strip {
@@ -627,8 +829,15 @@ td small {
   .kpi-grid,
   .metric-strip,
   .formula-grid,
-  .model-card-grid {
+  .model-card-grid,
+  .source-controls,
+  .source-card-grid,
+  .source-plot-layout {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .source-plot-layout {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -642,6 +851,8 @@ td small {
   .metric-strip,
   .formula-grid,
   .model-card-grid,
+  .source-controls,
+  .source-card-grid,
   .value-grid,
   .tabs {
     grid-template-columns: 1fr;

@@ -12,6 +12,7 @@ import {
 import { BINARY_SEARCH_STEPS, optimizeMission } from "./domain/optimizer";
 import {
   effectiveGasMolarMass,
+  getNetLiftKgPerM3,
   INTEGRATION_STEPS,
   materializeBalloon,
   sphereVolumeFromDiameter
@@ -19,7 +20,10 @@ import {
 import type {
   BalloonMaterialModel,
   BalloonModel,
+  CatalogSource,
+  DesignSpacePoint,
   GasModel,
+  GliderDesignResult,
   MaterializedBalloon,
   MissionParameters,
   ModelCatalog,
@@ -28,20 +32,124 @@ import type {
   TrajectoryPoint
 } from "./domain/types";
 
-type ActiveTab = "result" | "calculation" | "models" | "validation";
+type ActiveTab = "result" | "glider" | "calculation" | "models" | "sources" | "validation";
 type CheckState = "ok" | "warn" | "fail";
+type SourcePlotMetricKey =
+  | "baseMassKg"
+  | "baseCostEur"
+  | "baseBurstDiameterM"
+  | "ratedPayloadKg"
+  | "minLaunchDiameterM"
+  | "maxLaunchDiameterM"
+  | "nominalLaunchVolumeM3"
+  | "averageBurstAltitudeM"
+  | "isoBurstDiameterMinM"
+  | "isoInflatableInspectionDiameterMinM"
+  | "isoBurstMarginM";
+type SourceColorMode = SourcePlotMetricKey | "sourceKind" | "confidence" | "manufacturer" | "isoType";
 
 interface SelectedModels {
   gas: GasModel;
   balloon: BalloonModel;
   material: BalloonMaterialModel;
+  gliderDesign: GliderDesignResult;
   materializedBalloon: MaterializedBalloon;
+}
+
+interface SourcePlotMetric {
+  key: SourcePlotMetricKey;
+  label: string;
+  unit: string;
+  value: (balloon: BalloonModel) => number;
+}
+
+interface SourcePlotState {
+  x: SourcePlotMetricKey;
+  y: SourcePlotMetricKey;
+  size: SourcePlotMetricKey;
+  color: SourceColorMode;
 }
 
 let catalog: ModelCatalog = structuredClone(defaultCatalog);
 let mission: MissionParameters = structuredClone(defaultMission);
 let report: OptimizationReport = optimizeMission(catalog, mission);
 let activeTab: ActiveTab = "result";
+let sourcePlotState: SourcePlotState = {
+  x: "baseMassKg",
+  y: "baseBurstDiameterM",
+  size: "baseCostEur",
+  color: "confidence"
+};
+
+const SOURCE_PLOT_METRICS: SourcePlotMetric[] = [
+  {
+    key: "baseMassKg",
+    label: "Masse",
+    unit: "kg",
+    value: (balloon) => balloon.baseMassKg
+  },
+  {
+    key: "baseCostEur",
+    label: "Kosten",
+    unit: "EUR",
+    value: (balloon) => balloon.baseCostEur
+  },
+  {
+    key: "baseBurstDiameterM",
+    label: "Berstdurchmesser",
+    unit: "m",
+    value: (balloon) => balloon.baseBurstDiameterM
+  },
+  {
+    key: "ratedPayloadKg",
+    label: "Nutzlast",
+    unit: "kg",
+    value: (balloon) => balloon.ratedPayloadKg
+  },
+  {
+    key: "minLaunchDiameterM",
+    label: "Start min.",
+    unit: "m",
+    value: (balloon) => balloon.minLaunchDiameterM
+  },
+  {
+    key: "maxLaunchDiameterM",
+    label: "Start max.",
+    unit: "m",
+    value: (balloon) => balloon.maxLaunchDiameterM
+  },
+  {
+    key: "nominalLaunchVolumeM3",
+    label: "Nominalfuellung",
+    unit: "m3",
+    value: (balloon) => balloon.nominalLaunchVolumeM3 ?? sphereVolumeFromDiameter(balloon.minLaunchDiameterM)
+  },
+  {
+    key: "averageBurstAltitudeM",
+    label: "mittl. Platzhoehe",
+    unit: "m",
+    value: (balloon) => balloon.averageBurstAltitudeM ?? 0
+  },
+  {
+    key: "isoBurstDiameterMinM",
+    label: "ISO Berst min.",
+    unit: "m",
+    value: (balloon) => balloon.isoBurstDiameterMinM ?? balloon.baseBurstDiameterM
+  },
+  {
+    key: "isoInflatableInspectionDiameterMinM",
+    label: "ISO Pruefdurchm.",
+    unit: "m",
+    value: (balloon) => balloon.isoInflatableInspectionDiameterMinM ?? 0
+  },
+  {
+    key: "isoBurstMarginM",
+    label: "ISO Berstmarge",
+    unit: "m",
+    value: (balloon) =>
+      balloon.isoBurstDiameterMinM === undefined ? 0 : balloon.baseBurstDiameterM - balloon.isoBurstDiameterMinM
+  }
+];
 
 const appRoot = requireAppRoot();
 
@@ -73,10 +181,19 @@ function renderShell(): void {
           )}
           ${numberField(
             "maxDurationMin",
-            "Max. Dauer",
+            "Max. Aufstieg",
             mission.maxDurationMin,
             "min",
             10,
+            600,
+            1
+          )}
+          ${numberField(
+            "deliveryTimeMaxMin",
+            "Max. Gesamtzeit",
+            mission.deliveryTimeMaxMin,
+            "min",
+            0,
             600,
             1
           )}
@@ -92,6 +209,72 @@ function renderShell(): void {
           )}
           ${numberField("tailwindMps", "Rueckenwind", mission.tailwindMps, "m/s", -50, 50, 0.1)}
           ${numberField("crosswindMps", "Seitenwind", mission.crosswindMps, "m/s", -50, 50, 0.1)}
+          ${numberField(
+            "glideRangeRequiredM",
+            "Gleitreichweite",
+            mission.glideRangeRequiredM,
+            "m",
+            1_000,
+            1_000_000,
+            1_000
+          )}
+          ${numberField(
+            "glideEndAltitudeM",
+            "Gleit-Endhoehe",
+            mission.glideEndAltitudeM,
+            "m",
+            0,
+            5_000,
+            100
+          )}
+          ${selectField("missionMode", "Gleitmodus", mission.missionMode, [
+            ["immediate_glide", "Immediate Glide"],
+            ["delayed_glide", "Delayed Glide"]
+          ])}
+          ${numberField(
+            "glideActivationAltitudeM",
+            "Aktivierungshoehe",
+            mission.glideActivationAltitudeM,
+            "m",
+            500,
+            45_000,
+            100
+          )}
+          ${numberField(
+            "transitionSinkRateMps",
+            "Sinkrate Uebergang",
+            mission.transitionSinkRateMps,
+            "m/s",
+            1,
+            120,
+            1
+          )}
+          ${numberField("vAirMinMps", "TAS min", mission.vAirMinMps, "m/s", 0, 200, 1)}
+          ${numberField("vAirMaxMps", "TAS max", mission.vAirMaxMps, "m/s", 20, 400, 1)}
+          ${numberField("gliderWingAreaMinM2", "S min", mission.gliderWingAreaMinM2, "m2", 0.1, 20, 0.1)}
+          ${numberField("gliderWingAreaMaxM2", "S max", mission.gliderWingAreaMaxM2, "m2", 0.2, 40, 0.1)}
+          ${numberField("gliderWingAreaSteps", "S Schritte", mission.gliderWingAreaSteps, "-", 3, 60, 1)}
+          ${numberField("gliderAspectRatioMin", "AR min", mission.gliderAspectRatioMin, "-", 3, 40, 0.5)}
+          ${numberField("gliderAspectRatioMax", "AR max", mission.gliderAspectRatioMax, "-", 4, 50, 0.5)}
+          ${numberField("gliderAspectRatioSteps", "AR Schritte", mission.gliderAspectRatioSteps, "-", 3, 60, 1)}
+          ${selectField(
+            "gliderBuildClassId",
+            "Bauklasse",
+            mission.gliderBuildClassId,
+            catalog.buildClasses.map((item) => [item.id, item.name])
+          )}
+          ${numberField("gliderSpanMaxM", "Spannweite max", mission.gliderSpanMaxM, "m", 1, 80, 0.1)}
+          ${numberField("gliderThicknessRatio", "t/c", mission.gliderThicknessRatio, "-", 0.05, 0.2, 0.01)}
+          ${numberField("gliderTaperRatio", "Zuspitzung", mission.gliderTaperRatio, "-", 0.2, 1, 0.05)}
+          ${selectField("gliderHeatmapMetric", "Heatmap", mission.gliderHeatmapMetric, [
+            ["feasibility", "Feasibility"],
+            ["totalCost", "Gesamtkosten"],
+            ["gliderCost", "Gliderkosten"],
+            ["range", "Reichweite"],
+            ["time", "Zeit"],
+            ["mach", "Mach max"],
+            ["reynolds", "Re min"]
+          ])}
           <label class="field full">
             <span>Atmosphaere</span>
             <select id="atmosphere-select">
@@ -118,8 +301,10 @@ function renderShell(): void {
       <section class="results" aria-label="Simulationsergebnisse">
         <nav class="tabs" aria-label="Arbeitsbereiche">
           ${tabButton("result", "Ergebnis")}
+          ${tabButton("glider", "Glider Design")}
           ${tabButton("calculation", "Berechnung")}
           ${tabButton("models", "Modelle")}
+          ${tabButton("sources", "Quellen")}
           ${tabButton("validation", "Validierung")}
         </nav>
 
@@ -149,6 +334,27 @@ function renderShell(): void {
               <span><strong id="free-lift">-</strong><small>freier Auftrieb</small></span>
               <span><strong id="horizontal-drift">-</strong><small>horizontale Drift</small></span>
               <span><strong id="wind-vector">-</strong><small>Windbetrag</small></span>
+            </div>
+          </section>
+
+          <section class="panel chart-panel">
+            <div class="section-heading">
+              <div>
+                <span class="eyebrow">Phase 2</span>
+                <h2>Glider-Gleitflug</h2>
+              </div>
+              <span id="glider-status" class="status-pill">-</span>
+            </div>
+            <div class="chart-wrap">
+              <svg id="glide-chart" role="img" aria-label="Glider-Reichweite ueber Hoehe"></svg>
+            </div>
+            <div class="metric-strip">
+              <span><strong id="glide-range">-</strong><small>Reichweite ueber Grund</small></span>
+              <span><strong id="glide-margin">-</strong><small>Reichweitenmarge</small></span>
+              <span><strong id="glide-mach">-</strong><small>max. Machzahl</small></span>
+              <span><strong id="glide-re">-</strong><small>min. Reynolds</small></span>
+              <span><strong id="glide-time">-</strong><small>Gleitzeit</small></span>
+              <span><strong id="glide-lateral">-</strong><small>Seitendrift</small></span>
             </div>
           </section>
 
@@ -183,6 +389,51 @@ function renderShell(): void {
                   <tbody id="candidate-table"></tbody>
                 </table>
               </div>
+            </div>
+          </section>
+        </section>
+
+        <section id="tab-glider" class="tab-panel" data-tab-panel="glider">
+          <div class="kpi-grid">
+            ${kpiCard("Gliderkosten", "glider-design-cost", "-")}
+            ${kpiCard("Glidermasse", "glider-design-mass", "-")}
+            ${kpiCard("Gleitzahl", "glider-design-ratio", "-")}
+            ${kpiCard("Dominanter Constraint", "glider-design-issue", "-")}
+          </div>
+
+          <section class="panel chart-panel">
+            <div class="section-heading">
+              <div>
+                <span class="eyebrow">Design-Space</span>
+                <h2>Glider S x AR</h2>
+              </div>
+              <span id="glider-space-summary" class="status-pill">-</span>
+            </div>
+            <div class="chart-wrap">
+              <svg id="design-space-chart" role="img" aria-label="Design-Space Heatmap fuer Fluegelflaeche und Streckung"></svg>
+            </div>
+          </section>
+
+          <section class="split">
+            <div class="panel chart-panel">
+              <div class="section-heading">
+                <div>
+                  <span class="eyebrow">Profile</span>
+                  <h2>Mach, TAS, Re</h2>
+                </div>
+              </div>
+              <div class="chart-wrap">
+                <svg id="glider-profile-chart" role="img" aria-label="Glider Leistungswerte ueber Hoehe"></svg>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="section-heading">
+                <div>
+                  <span class="eyebrow">Massen</span>
+                  <h2>Glider Breakdown</h2>
+                </div>
+              </div>
+              <div id="glider-mass-breakdown" class="bars"></div>
             </div>
           </section>
         </section>
@@ -225,12 +476,22 @@ function renderShell(): void {
               ${formulaCard(
                 "Zielfunktion",
                 String.raw`C_{\mathrm{total}}=C_{\mathrm{ballon}}+C_{\mathrm{handling}}+V_0\,C_{\mathrm{gas/m^3}}`,
-                "Pro Kombination wird die kleinste machbare Fuellung gesucht."
+                "Optimizer nutzt das glatte lineare Gas-Kostenmodell; Package-Kosten werden separat ausgewiesen."
               )}
               ${formulaCard(
                 "Winddrift",
                 String.raw`x=v_{\mathrm{tail}}t\qquad y=v_{\mathrm{cross}}t\qquad r=\sqrt{x^2+y^2}`,
                 "Ruecken- und Seitenwind werden als konstante horizontale Driftkomponenten gerechnet."
+              )}
+              ${formulaCard(
+                "Glider-Polare",
+                String.raw`C_D=C_{D0}+\frac{C_L^2}{\pi e AR}\qquad E_{\max}=\frac{1}{2}\sqrt{\frac{\pi e AR}{C_{D0}}}`,
+                "Phase 2 nutzt eine Parabelpolare fuer die erste Design-Space-Auswertung."
+              )}
+              ${formulaCard(
+                "Gleitflug je Hoehe",
+                String.raw`V=\sqrt{\frac{2W}{\rho S C_L}}\qquad M=\frac{V}{a}\qquad Re=\frac{\rho V\bar{c}}{\mu}`,
+                "Machzahl, Reynolds-Zahl und dynamischer Druck werden entlang der Hoehe geprueft."
               )}
             </div>
           </section>
@@ -281,6 +542,36 @@ function renderShell(): void {
             </div>
             <textarea id="model-editor" spellcheck="false"></textarea>
             <p id="model-message" class="message" role="status"></p>
+          </section>
+        </section>
+
+        <section id="tab-sources" class="tab-panel" data-tab-panel="sources">
+          <section class="panel source-panel">
+            <div class="section-heading">
+              <div>
+                <span class="eyebrow">Quellen</span>
+                <h2>Ballonmodelle als Datenpunkte</h2>
+              </div>
+              <span class="status-pill">interaktiv</span>
+            </div>
+            <div id="source-plot-controls" class="source-controls"></div>
+            <div class="source-plot-layout">
+              <div class="source-chart-wrap">
+                <svg id="source-scatter-chart" role="img" aria-label="Quellenplot der Ballonmodelle"></svg>
+              </div>
+              <div id="source-legend" class="source-legend"></div>
+            </div>
+            <div id="source-model-table" class="table-wrap"></div>
+          </section>
+
+          <section class="panel source-panel">
+            <div class="section-heading">
+              <div>
+                <span class="eyebrow">Belege</span>
+                <h2>Verwendete Datenquellen</h2>
+              </div>
+            </div>
+            <div id="catalog-source-list"></div>
           </section>
         </section>
 
@@ -352,6 +643,17 @@ function bindInputs(): void {
     });
   });
 
+  document.querySelectorAll<HTMLSelectElement>("[data-select-field]").forEach((select) => {
+    select.addEventListener("change", () => {
+      const field = select.dataset.selectField as keyof MissionParameters;
+      mission = {
+        ...mission,
+        [field]: select.value
+      };
+      updateOutputs();
+    });
+  });
+
   document.querySelector<HTMLSelectElement>("#atmosphere-select")?.addEventListener("change", (event) => {
     mission = {
       ...mission,
@@ -386,6 +688,7 @@ function bindInputs(): void {
       mission = {
         ...mission,
         atmosphereId: parsed.atmospheres[0]?.id ?? mission.atmosphereId,
+        gliderBuildClassId: parsed.buildClasses[0]?.id ?? mission.gliderBuildClassId,
         candidateGasIds: parsed.gases.map((gas) => gas.id),
         candidateMaterialIds: parsed.materials.map((material) => material.id),
         candidateBalloonIds: parsed.balloons.map((balloon) => balloon.id)
@@ -412,28 +715,50 @@ function bindInputs(): void {
 function updateOutputs(): void {
   report = optimizeMission(catalog, mission);
   const best = report.best;
+  const bestGlider = best?.gliderDesign ?? report.bestGlider;
+  const totalSeconds = best ? best.simulation.elapsedSeconds + best.gliderDesign.totalElapsedSeconds : 0;
 
   setText("#candidate-count", `${report.candidates.length} Setups`);
   setText("#total-cost", best ? formatCurrency(best.totalCostEur) : "Keine Loesung");
   setText(
     "#best-setup",
-    best ? `${best.balloonName}, ${best.materialName}, ${best.gasName}` : "Nicht machbar"
+    best ? `${best.balloonName}, ${best.materialName}, ${best.gasName}, ${best.gliderName}` : "Nicht machbar"
   );
   setText("#launch-volume", best ? `${formatNumber(best.launchVolumeM3, 2)} m3` : "-");
-  setText("#flight-time", best ? `${formatNumber(best.simulation.elapsedSeconds / 60, 1)} min` : "-");
+  setText("#flight-time", best ? `${formatNumber(totalSeconds / 60, 1)} min` : "-");
   setText("#avg-rate", best ? `${formatNumber(best.simulation.averageAscentRateMps, 2)} m/s` : "-");
   setText("#launch-rate", best ? `${formatNumber(best.simulation.launchAscentRateMps, 2)} m/s` : "-");
   setText("#burst-margin", best ? `${formatNumber(best.simulation.burstMarginM, 2)} m` : "-");
   setText("#free-lift", best ? `${formatNumber(best.simulation.freeLiftKg, 2)} kg` : "-");
   setText("#horizontal-drift", best ? `${formatNumber(best.simulation.horizontalDriftM / 1000, 2)} km` : "-");
   setText("#wind-vector", best ? `${formatNumber(best.simulation.horizontalWindMps, 1)} m/s` : "-");
+  setText("#glider-status", bestGlider ? bestGlider.status.toUpperCase() : "-");
+  setText("#glide-range", bestGlider ? `${formatNumber(bestGlider.groundRangeM / 1000, 1)} km` : "-");
+  setText("#glide-margin", bestGlider ? `${formatNumber(bestGlider.rangeMarginM / 1000, 1)} km` : "-");
+  setText("#glide-mach", bestGlider ? `${formatNumber(bestGlider.maxMach, 2)}` : "-");
+  setText("#glide-re", bestGlider ? `${formatNumber(bestGlider.minReynolds, 0)}` : "-");
+  setText("#glide-time", bestGlider ? `${formatNumber(bestGlider.totalElapsedSeconds / 60, 1)} min` : "-");
+  setText("#glide-lateral", bestGlider ? `${formatNumber(bestGlider.lateralDriftM / 1000, 1)} km` : "-");
+  setText("#glider-design-cost", bestGlider ? formatCurrency(bestGlider.cost.totalEur) : "-");
+  setText("#glider-design-mass", bestGlider ? `${formatNumber(bestGlider.mass.launchMassKg, 2)} kg` : "-");
+  setText("#glider-design-ratio", bestGlider ? `${formatNumber(bestGlider.aerodynamics.bestGlideRatio, 1)}` : "-");
+  setText("#glider-design-issue", bestGlider ? bestGlider.dominantIssue : "-");
+  setText(
+    "#glider-space-summary",
+    `${report.gliderDesignSpace.feasibleCount}/${report.gliderDesignSpace.points.length} Designs`
+  );
   setText("#feasibility-badge", best ? "Machbar" : "Keine Loesung");
 
   renderTrajectory(best?.simulation.trajectory ?? []);
+  renderGlideTrajectory(bestGlider);
   renderCostBars(best);
   renderCandidateTable(report);
   renderCalculation(best);
+  renderDesignSpace(report.gliderDesignSpace, best?.gliderDesign ?? null);
+  renderGliderProfile(bestGlider);
+  renderGliderMassBreakdown(bestGlider);
   renderModelVisuals();
+  renderSourceExplorer();
   renderValidation(report, best);
   updateTabState();
 }
@@ -487,6 +812,199 @@ function renderTrajectory(points: TrajectoryPoint[]): void {
   `;
 }
 
+function renderGlideTrajectory(glider: GliderDesignResult | null | undefined): void {
+  const svg = document.querySelector<SVGSVGElement>("#glide-chart");
+  if (!svg) {
+    return;
+  }
+
+  const width = 900;
+  const height = 320;
+  const pad = { top: 24, right: 28, bottom: 46, left: 62 };
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+  const points = glider?.trajectory ?? [];
+  if (!glider || points.length === 0) {
+    svg.innerHTML = `<text x="${width / 2}" y="${height / 2}" text-anchor="middle">Keine Glider-Flugbahn</text>`;
+    return;
+  }
+
+  const releaseDownrangeM = glider.releaseDownrangeM;
+  const relativeRange = (point: (typeof points)[number]) => point.groundRangeM - releaseDownrangeM;
+  const maxRange = Math.max(
+    mission.glideRangeRequiredM,
+    glider.groundRangeM,
+    ...points.map(relativeRange),
+    1
+  );
+  const maxAltitude = Math.max(...points.map((point) => point.altitudeM), mission.targetAltitudeM, 1);
+  const x = (rangeM: number) => pad.left + (rangeM / maxRange) * (width - pad.left - pad.right);
+  const y = (altitudeM: number) =>
+    height - pad.bottom - (altitudeM / maxAltitude) * (height - pad.top - pad.bottom);
+  const path = points.map((point) => `${x(relativeRange(point))},${y(point.altitudeM)}`).join(" ");
+  const requiredX = x(mission.glideRangeRequiredM);
+
+  svg.innerHTML = `
+    <rect x="0" y="0" width="${width}" height="${height}" class="chart-bg"></rect>
+    <line x1="${requiredX}" y1="${pad.top}" x2="${requiredX}" y2="${height - pad.bottom}" class="target-line"></line>
+    <polyline points="${path}" class="trajectory-line glide-line"></polyline>
+    <line x1="${pad.left}" y1="${height - pad.bottom}" x2="${width - pad.right}" y2="${height - pad.bottom}" class="axis"></line>
+    <line x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${height - pad.bottom}" class="axis"></line>
+    ${axisLabel(width / 2 - 40, height - 14, "Reichweite [km]")}
+    ${axisLabel(18, pad.top + 12, "Hoehe [m]")}
+    ${glideTickLabels(maxRange, maxAltitude, x, y, height, pad)}
+  `;
+}
+
+function renderDesignSpace(space: OptimizationReport["gliderDesignSpace"], selectedGlider: GliderDesignResult | null): void {
+  const svg = document.querySelector<SVGSVGElement>("#design-space-chart");
+  if (!svg) {
+    return;
+  }
+
+  const width = 900;
+  const height = 340;
+  const pad = { top: 24, right: 28, bottom: 50, left: 68 };
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+  if (space.points.length === 0 || space.wingAreasM2.length === 0 || space.aspectRatios.length === 0) {
+    svg.innerHTML = `<text x="${width / 2}" y="${height / 2}" text-anchor="middle">Kein Design-Space ohne gueltigen Glider</text>`;
+    return;
+  }
+
+  const areaMin = Math.min(...space.wingAreasM2);
+  const areaMax = Math.max(...space.wingAreasM2);
+  const arMin = Math.min(...space.aspectRatios);
+  const arMax = Math.max(...space.aspectRatios);
+  const metricValues = space.points.map((point) => designSpaceMetricValue(point));
+  const metricMax = Math.max(...metricValues.filter(Number.isFinite), 1);
+  const cellW = (width - pad.left - pad.right) / space.wingAreasM2.length;
+  const cellH = (height - pad.top - pad.bottom) / space.aspectRatios.length;
+  const x = (area: number) =>
+    pad.left + ((area - areaMin) / Math.max(1e-9, areaMax - areaMin)) * (width - pad.left - pad.right - cellW);
+  const y = (ar: number) =>
+    height -
+    pad.bottom -
+    cellH -
+    ((ar - arMin) / Math.max(1e-9, arMax - arMin)) * (height - pad.top - pad.bottom - cellH);
+
+  svg.innerHTML = `
+    <rect x="0" y="0" width="${width}" height="${height}" class="chart-bg"></rect>
+    ${space.points
+      .map((point) => {
+        const fill = designSpaceColor(point.status, designSpaceMetricValue(point) / metricMax);
+        return `
+          <rect
+            x="${x(point.wingAreaM2)}"
+            y="${y(point.aspectRatio)}"
+            width="${Math.max(2, cellW - 2)}"
+            height="${Math.max(2, cellH - 2)}"
+            class="heat-cell"
+            fill="${fill}"
+          >
+            <title>${escapeHtml(
+              `S=${formatNumber(point.wingAreaM2, 2)} m2, AR=${formatNumber(point.aspectRatio, 1)}, R=${formatNumber(
+                point.groundRangeM / 1000,
+                1
+              )} km, ${formatCurrency(point.totalCostEur ?? 0)}, ${point.dominantIssue}`
+            )}</title>
+          </rect>
+        `;
+      })
+      .join("")}
+    ${
+      selectedGlider
+        ? `<circle cx="${x(selectedGlider.design.wingAreaM2) + cellW / 2}" cy="${y(
+            selectedGlider.design.aspectRatio
+          ) + cellH / 2}" r="7" class="design-current"></circle>`
+        : ""
+    }
+    <line x1="${pad.left}" y1="${height - pad.bottom}" x2="${width - pad.right}" y2="${height - pad.bottom}" class="axis"></line>
+    <line x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${height - pad.bottom}" class="axis"></line>
+    ${axisLabel(width / 2 - 52, height - 14, "Fluegelflaeche S [m2]")}
+    ${axisLabel(18, pad.top + 12, "Streckung AR")}
+    ${axisLabel(width - 220, pad.top + 14, "gruen/gelb/rot = Feasibility")}
+  `;
+}
+
+function renderGliderProfile(glider: GliderDesignResult | null | undefined): void {
+  const svg = document.querySelector<SVGSVGElement>("#glider-profile-chart");
+  if (!svg) {
+    return;
+  }
+
+  const points = glider?.trajectory.filter((point) => point.phase === "glide") ?? [];
+  const width = 900;
+  const height = 320;
+  const pad = { top: 24, right: 70, bottom: 42, left: 62 };
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+  if (!glider || points.length === 0) {
+    svg.innerHTML = `<text x="${width / 2}" y="${height / 2}" text-anchor="middle">Keine Glider-Profildaten</text>`;
+    return;
+  }
+
+  const maxAltitude = Math.max(...points.map((point) => point.altitudeM), 1);
+  const maxTas = Math.max(...points.map((point) => point.trueAirspeedMps), 1);
+  const maxMach = Math.max(...points.map((point) => point.mach), 1);
+  const maxRe = Math.max(...points.map((point) => point.reynolds), 1);
+  const x = (altitudeM: number) =>
+    pad.left + (altitudeM / maxAltitude) * (width - pad.left - pad.right);
+  const y = (value: number, max: number) =>
+    height - pad.bottom - (value / max) * (height - pad.top - pad.bottom);
+  const polyline = (value: (point: (typeof points)[number]) => number, max: number) =>
+    points.map((point) => `${x(point.altitudeM)},${y(value(point), max)}`).join(" ");
+
+  svg.innerHTML = `
+    <rect x="0" y="0" width="${width}" height="${height}" class="chart-bg"></rect>
+    <polyline points="${polyline((point) => point.trueAirspeedMps, maxTas)}" class="trajectory-line glide-line"></polyline>
+    <polyline points="${polyline((point) => point.mach, maxMach)}" class="profile-line profile-mach"></polyline>
+    <polyline points="${polyline((point) => Math.log10(Math.max(1, point.reynolds)), Math.log10(maxRe))}" class="profile-line profile-re"></polyline>
+    <line x1="${pad.left}" y1="${height - pad.bottom}" x2="${width - pad.right}" y2="${height - pad.bottom}" class="axis"></line>
+    <line x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${height - pad.bottom}" class="axis"></line>
+    ${axisLabel(width / 2 - 40, height - 14, "Hoehe [m]")}
+    ${axisLabel(18, pad.top + 12, "normierte Werte")}
+    ${axisLabel(width - 62, pad.top + 18, "TAS")}
+    ${axisLabel(width - 62, pad.top + 38, "Mach")}
+    ${axisLabel(width - 62, pad.top + 58, "log Re")}
+  `;
+}
+
+function renderGliderMassBreakdown(glider: GliderDesignResult | null | undefined): void {
+  const container = document.querySelector<HTMLDivElement>("#glider-mass-breakdown");
+  if (!container) {
+    return;
+  }
+  if (!glider) {
+    container.innerHTML = `<p class="empty">Kein Gliderdesign vorhanden.</p>`;
+    return;
+  }
+
+  const rows = [
+    { label: "Payload", value: glider.mass.payloadKg, color: "var(--accent)" },
+    { label: "Wing", value: glider.mass.wingMassKg, color: "var(--info)" },
+    { label: "Tail", value: glider.mass.tailMassKg, color: "var(--warning)" },
+    { label: "Fuselage", value: glider.mass.fuselageMassKg, color: "var(--danger)" },
+    { label: "Avionics", value: glider.mass.avionicsMassKg + glider.mass.actuatorsMassKg, color: "#667085" },
+    { label: "Margin", value: glider.mass.marginMassKg, color: "#111827" }
+  ];
+  const max = Math.max(...rows.map((row) => row.value), 1e-9);
+
+  container.innerHTML = rows
+    .map(
+      (row) => `
+        <div class="bar-row">
+          <span>${row.label}</span>
+          <div class="bar-track">
+            <div class="bar-fill" style="width: ${(row.value / max) * 100}%; background: ${row.color}"></div>
+          </div>
+          <strong>${formatNumber(row.value, 2)} kg</strong>
+        </div>
+      `
+    )
+    .join("");
+}
+
 function renderCostBars(best: OptimizationCandidate | null): void {
   const container = document.querySelector<HTMLDivElement>("#cost-bars");
   if (!container) {
@@ -499,7 +1017,8 @@ function renderCostBars(best: OptimizationCandidate | null): void {
 
   const rows = [
     { label: "Ballon", value: best.cost.balloonEur, color: "var(--accent)" },
-    { label: "Gas", value: best.cost.gasEur, color: "var(--danger)" }
+    { label: "Gas", value: best.cost.gasEur, color: "var(--danger)" },
+    { label: "Glider", value: best.cost.gliderEur ?? 0, color: "var(--info)" }
   ];
   const max = Math.max(...rows.map((row) => row.value));
 
@@ -540,9 +1059,11 @@ function renderCandidateTable(currentReport: OptimizationReport): void {
     .map(
       (candidate) => `
         <tr>
-          <td>${escapeHtml(candidate.balloonName)}<br><small>${escapeHtml(candidate.materialName)}</small></td>
+          <td>${escapeHtml(candidate.balloonName)}<br><small>${escapeHtml(candidate.materialName)} / ${escapeHtml(
+            candidate.gliderName ?? "-"
+          )}</small></td>
           <td>${formatCurrency(candidate.totalCostEur)}</td>
-          <td>${formatNumber(candidate.simulation.elapsedSeconds / 60, 1)} min</td>
+          <td>${formatNumber((candidate.simulation.elapsedSeconds + candidate.gliderDesign.totalElapsedSeconds) / 60, 1)} min</td>
           <td>${escapeHtml(candidate.gasName)}<br><small>${formatNumber(candidate.launchVolumeM3, 2)} m3</small></td>
         </tr>
       `
@@ -582,6 +1103,7 @@ function renderCalculation(best: OptimizationCandidate | null): void {
   steps.innerHTML = `
     ${valueGrid([
       ["Setup", `${selected.balloon.name} / ${selected.material.name} / ${selected.gas.name}`],
+      ["Glider", `${selected.gliderDesign.buildClass.name} / ${selected.gliderDesign.id}`],
       ["Startvolumen V0", `${formatNumber(best.launchVolumeM3, 3)} m3`],
       ["Startdurchmesser d0", `${formatNumber(best.simulation.launchDiameterM, 2)} m`],
       ["Atmosphaere p0", `${formatNumber(ground.pressurePa, 0)} Pa`],
@@ -608,12 +1130,29 @@ function renderCalculation(best: OptimizationCandidate | null): void {
       ["Drift in Flugrichtung", `${formatNumber(best.simulation.downrangeDriftM / 1000, 2)} km`],
       ["Seitendrift", `${formatNumber(best.simulation.crossrangeDriftM / 1000, 2)} km`],
       ["horizontale Drift", `${formatNumber(best.simulation.horizontalDriftM / 1000, 2)} km`],
+      ["Glider-Reichweite", `${formatNumber(selected.gliderDesign.groundRangeM / 1000, 1)} km`],
+      ["Reichweitenmarge", `${formatNumber(selected.gliderDesign.rangeMarginM / 1000, 1)} km`],
+      ["max. Mach Glider", `${formatNumber(selected.gliderDesign.maxMach, 2)}`],
+      ["min. Re Glider", `${formatNumber(selected.gliderDesign.minReynolds, 0)}`],
       ["Querschnitt A", `${formatNumber(crossSectionM2, 3)} m2`],
       ["mittlere Schrittweite dz", `${formatNumber(dz, 1)} m`],
       ["Integrationsschritte", `${INTEGRATION_STEPS}`],
       ["Binaere Suchschritte", `${BINARY_SEARCH_STEPS}`],
       ["Ballonkosten", formatCurrency(best.cost.balloonEur)],
-      ["Gaskosten", formatCurrency(best.cost.gasEur)],
+      ["Gaskosten Smooth", formatCurrency(best.cost.gasEur)],
+      [
+        "Gaskosten Package",
+        best.simulation.gasPackageCostEur === null
+          ? "nicht verfuegbar"
+          : `${formatCurrency(best.simulation.gasPackageCostEur)} (${best.simulation.gasPackageCount ?? 0}x ${
+              best.simulation.gasPackageCostSampleId ?? "-"
+            })`
+      ],
+      [
+        "Gaswarnungen",
+        best.simulation.gasCostWarnings.length > 0 ? best.simulation.gasCostWarnings.join("; ") : "keine"
+      ],
+      ["Gliderkosten", formatCurrency(best.cost.gliderEur ?? 0)],
       ["Gesamtkosten", formatCurrency(best.cost.totalEur)]
     ])}
   `;
@@ -640,14 +1179,22 @@ function renderModelVisuals(): void {
       ${valueGrid([
         ["Nutzlast", `${formatNumber(mission.payloadKg, 2)} kg`],
         ["Zielhoehe", `${formatNumber(mission.targetAltitudeM, 0)} m`],
-        ["Max. Dauer", `${formatNumber(mission.maxDurationMin, 0)} min`],
+        ["Max. Aufstieg", `${formatNumber(mission.maxDurationMin, 0)} min`],
+        ["Max. Gesamtzeit", `${formatNumber(mission.deliveryTimeMaxMin, 0)} min`],
+        ["Gleitmodus", mission.missionMode],
         ["Rigging", `${formatNumber(mission.riggingMassKg, 2)} kg`],
         ["Sicherheitsmarge", `${formatNumber(mission.safetyMarginPct, 0)} %`],
         ["Rueckenwind", `${formatNumber(mission.tailwindMps, 1)} m/s`],
         ["Seitenwind", `${formatNumber(mission.crosswindMps, 1)} m/s`],
+        ["Gleitreichweite", `${formatNumber(mission.glideRangeRequiredM / 1000, 1)} km`],
+        ["Gleit-Endhoehe", `${formatNumber(mission.glideEndAltitudeM, 0)} m`],
+        ["Aktivierungshoehe", `${formatNumber(mission.glideActivationAltitudeM, 0)} m`],
+        ["Design Space", `${formatNumber(mission.gliderWingAreaMinM2, 1)}-${formatNumber(mission.gliderWingAreaMaxM2, 1)} m2 / AR ${formatNumber(mission.gliderAspectRatioMin, 1)}-${formatNumber(mission.gliderAspectRatioMax, 1)}`],
+        ["TAS Bereich", `${formatNumber(mission.vAirMinMps, 0)}-${formatNumber(mission.vAirMaxMps, 0)} m/s`],
         ["aktive Gase", `${mission.candidateGasIds.length}`],
         ["aktive Materialien", `${mission.candidateMaterialIds.length}`],
-        ["aktive Ballons", `${mission.candidateBalloonIds.length}`]
+        ["aktive Ballons", `${mission.candidateBalloonIds.length}`],
+        ["Bauklasse", buildClassName(mission.gliderBuildClassId)]
       ])}
     </section>
 
@@ -659,7 +1206,7 @@ function renderModelVisuals(): void {
         ["M_air", `${formatNumber(MOLAR_MASS_AIR_KG_PER_MOL * 1000, 4)} g/mol`],
         ["Cd Default", "0,47 fuer Katalogballons"],
         ["Ballonform", "Kugelnaeherung"],
-        ["Gasmodell", "ideales Gas, T_gas = T_air"],
+        ["Gasmodell", "ideales Gas aus Komponenten, T_gas = T_air"],
         ["Windmodell", "konstante horizontale Komponenten"]
       ])}
     </section>
@@ -733,6 +1280,44 @@ function renderModelVisuals(): void {
     </section>
 
     <section class="model-section">
+      <h3>Glider-Bauklassen</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Bauklasse</th>
+              <th>Struktur</th>
+              <th>AR max</th>
+              <th>t/c min</th>
+              <th>CD0</th>
+              <th>e</th>
+              <th>Kosten</th>
+              <th>Machlimit</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${catalog.buildClasses
+              .map(
+                (buildClass) => `
+                  <tr>
+                    <td>${escapeHtml(buildClass.name)}</td>
+                    <td>${escapeHtml(buildClass.structure)}</td>
+                    <td>${formatNumber(buildClass.aspectRatioMax, 1)}</td>
+                    <td>${formatNumber(buildClass.thicknessRatioMin, 2)}</td>
+                    <td>${formatNumber(buildClass.cd0, 3)}</td>
+                    <td>${formatNumber(buildClass.oswaldEfficiency, 2)}</td>
+                    <td>${formatCurrency(buildClass.fixedCostEur)} + ${formatCurrency(buildClass.costPerKgEur)}/kg + ${formatCurrency(buildClass.costPerM2Eur)}/m2</td>
+                    <td>${formatNumber(buildClass.machLimit, 2)}</td>
+                  </tr>
+                `
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="model-section">
       <h3>Ballonmodelle</h3>
       <div class="table-wrap">
         <table>
@@ -742,8 +1327,10 @@ function renderModelVisuals(): void {
               <th>Masse</th>
               <th>Kosten</th>
               <th>Berstdiameter</th>
+              <th>ISO-Abgleich</th>
               <th>Startbereich</th>
               <th>Nutzlast</th>
+              <th>Quelle</th>
               <th>Cd</th>
             </tr>
           </thead>
@@ -762,11 +1349,25 @@ function renderModelVisuals(): void {
                       ${formatNumber(balloon.baseBurstDiameterM, 2)} m
                       ${miniBar(balloon.baseBurstDiameterM, maxBurst, "var(--info)")}
                     </td>
+                    <td>${
+                      balloon.isoBurstDiameterMinM === undefined
+                        ? "-"
+                        : `${escapeHtml(balloon.isoType ?? "ISO")} min ${formatNumber(
+                            balloon.isoBurstDiameterMinM,
+                            2
+                          )} m<br><small>Marge ${formatNumber(
+                            balloon.baseBurstDiameterM - balloon.isoBurstDiameterMinM,
+                            2
+                          )} m</small>`
+                    }</td>
                     <td>${formatNumber(balloon.minLaunchDiameterM, 2)}-${formatNumber(
                       balloon.maxLaunchDiameterM,
                       2
                     )} m</td>
                     <td>${formatNumber(balloon.ratedPayloadKg, 2)} kg</td>
+                    <td>${escapeHtml(balloon.sourceLabel ?? "-")}<br><small>${escapeHtml(
+                      sourceConfidenceLabel(balloon.confidence)
+                    )}</small></td>
                     <td>${formatNumber(balloon.dragCoefficient, 2)}</td>
                   </tr>
                 `
@@ -777,6 +1378,588 @@ function renderModelVisuals(): void {
       </div>
     </section>
   `;
+}
+
+function renderSourceExplorer(): void {
+  const controls = document.querySelector<HTMLDivElement>("#source-plot-controls");
+  const svg = document.querySelector<SVGSVGElement>("#source-scatter-chart");
+  const legend = document.querySelector<HTMLDivElement>("#source-legend");
+  const modelTable = document.querySelector<HTMLDivElement>("#source-model-table");
+  const sourceList = document.querySelector<HTMLDivElement>("#catalog-source-list");
+
+  if (!controls || !svg || !legend || !modelTable || !sourceList) {
+    return;
+  }
+
+  controls.innerHTML = `
+    ${sourcePlotSelect("x", "X-Achse", sourcePlotState.x, sourceMetricOptions())}
+    ${sourcePlotSelect("y", "Y-Achse", sourcePlotState.y, sourceMetricOptions())}
+    ${sourcePlotSelect("size", "Punktgroesse", sourcePlotState.size, sourceMetricOptions())}
+    ${sourcePlotSelect("color", "Punktfarbe", sourcePlotState.color, sourceColorOptions())}
+  `;
+
+  controls.querySelectorAll<HTMLSelectElement>("[data-source-plot]").forEach((select) => {
+    select.addEventListener("change", () => {
+      const field = select.dataset.sourcePlot as keyof SourcePlotState;
+      sourcePlotState = {
+        ...sourcePlotState,
+        [field]: select.value
+      } as SourcePlotState;
+      renderSourceExplorer();
+    });
+  });
+
+  renderSourceScatter(svg, legend);
+  renderSourceModelTable(modelTable);
+  renderCatalogSourceList(sourceList);
+}
+
+function renderSourceScatter(svg: SVGSVGElement, legend: HTMLDivElement): void {
+  const width = 980;
+  const height = 430;
+  const pad = { top: 32, right: 34, bottom: 64, left: 76 };
+  const xMetric = sourceMetricByKey(sourcePlotState.x);
+  const yMetric = sourceMetricByKey(sourcePlotState.y);
+  const sizeMetric = sourceMetricByKey(sourcePlotState.size);
+  const points = catalog.balloons
+    .map((balloon) => ({
+      balloon,
+      x: xMetric.value(balloon),
+      y: yMetric.value(balloon),
+      size: sizeMetric.value(balloon),
+      cost: balloon.baseCostEur
+    }))
+    .filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.size));
+
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+  if (points.length === 0) {
+    svg.innerHTML = `<text x="${width / 2}" y="${height / 2}" text-anchor="middle">Keine Ballonpunkte vorhanden</text>`;
+    legend.innerHTML = "";
+    return;
+  }
+
+  const xDomain = expandedDomain(points.map((point) => point.x));
+  const yDomain = expandedDomain(points.map((point) => point.y));
+  const sizeDomain = expandedDomain(points.map((point) => point.size));
+  const x = (value: number) =>
+    pad.left + ((value - xDomain[0]) / (xDomain[1] - xDomain[0])) * (width - pad.left - pad.right);
+  const y = (value: number) =>
+    height - pad.bottom - ((value - yDomain[0]) / (yDomain[1] - yDomain[0])) * (height - pad.top - pad.bottom);
+  const radius = (value: number) => 5 + ((value - sizeDomain[0]) / (sizeDomain[1] - sizeDomain[0])) * 13;
+  const color = buildSourceColorScale(sourcePlotState.color, catalog.balloons);
+
+  legend.innerHTML = `
+    <div class="legend-title">${escapeHtml(color.label)}</div>
+    ${color.legendHtml}
+    <div class="legend-note">Punktgroesse: ${escapeHtml(sizeMetric.label)}</div>
+  `;
+
+  svg.innerHTML = `
+    <rect x="0" y="0" width="${width}" height="${height}" class="chart-bg"></rect>
+    ${sourceGridTicks(xDomain, yDomain, x, y, width, height, pad, xMetric, yMetric)}
+    ${costIsoLines(points, xDomain, yDomain, x, y, width, height, pad, xMetric, yMetric)}
+    <line x1="${pad.left}" y1="${height - pad.bottom}" x2="${width - pad.right}" y2="${height - pad.bottom}" class="axis"></line>
+    <line x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${height - pad.bottom}" class="axis"></line>
+    ${axisLabel(width / 2 - 40, height - 18, `${xMetric.label} [${xMetric.unit}]`)}
+    ${axisLabel(18, pad.top + 12, `${yMetric.label} [${yMetric.unit}]`)}
+    ${points
+      .map((point) => {
+        const cx = x(point.x);
+        const cy = y(point.y);
+        const fill = color.colorFor(point.balloon);
+        return `
+          <circle
+            cx="${cx}"
+            cy="${cy}"
+            r="${radius(point.size)}"
+            class="source-point"
+            fill="${fill}"
+          >
+            <title>${escapeHtml(sourceTooltip(point.balloon))}</title>
+          </circle>
+        `;
+      })
+      .join("")}
+  `;
+}
+
+function renderSourceModelTable(container: HTMLDivElement): void {
+  const sorted = [...catalog.balloons].sort((a, b) => a.baseMassKg - b.baseMassKg || a.name.localeCompare(b.name));
+
+  container.innerHTML = `
+    <table>
+      <thead>
+        <tr>
+          <th>Modell</th>
+          <th>Quelle</th>
+          <th>Vertrauen</th>
+          <th>Masse</th>
+          <th>Kosten</th>
+          <th>Berst</th>
+          <th>ISO-Min.</th>
+          <th>Kostenmethode</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${sorted
+          .map(
+            (balloon) => `
+              <tr>
+                <td>${escapeHtml(balloon.name)}<br><small>${escapeHtml(balloon.manufacturer ?? "-")}</small></td>
+                <td>${sourceLink(balloon.sourceLabel ?? "Quelle", balloon.sourceUrl)}</td>
+                <td>${escapeHtml(sourceConfidenceLabel(balloon.confidence))}</td>
+                <td>${formatNumber(balloon.baseMassKg, 2)} kg</td>
+                <td>${formatCurrency(balloon.baseCostEur)}</td>
+                <td>${formatNumber(balloon.baseBurstDiameterM, 2)} m</td>
+                <td>${
+                  balloon.isoBurstDiameterMinM === undefined
+                    ? "-"
+                    : `${formatNumber(balloon.isoBurstDiameterMinM, 2)} m (${formatNumber(
+                        balloon.baseBurstDiameterM - balloon.isoBurstDiameterMinM,
+                        2
+                      )} m)`
+                }</td>
+                <td>${escapeHtml(balloon.costMethod ?? "-")}</td>
+              </tr>
+            `
+          )
+          .join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+function renderCatalogSourceList(container: HTMLDivElement): void {
+  const sources = catalog.metadata?.sources ?? [];
+
+  if (sources.length === 0) {
+    container.innerHTML = `<p class="empty">Keine Quellenmetadaten im Katalog vorhanden.</p>`;
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="source-card-grid">
+      ${sources.map((source) => sourceCard(source)).join("")}
+    </div>
+  `;
+}
+
+function sourceCard(source: CatalogSource): string {
+  return `
+    <article class="source-card">
+      <strong>${sourceLink(source.label, source.url)}</strong>
+      <span>${escapeHtml(source.notes)}</span>
+      <small>Stand: ${escapeHtml(source.accessed)}</small>
+    </article>
+  `;
+}
+
+function sourceMetricOptions(): { value: SourcePlotMetricKey; label: string }[] {
+  return SOURCE_PLOT_METRICS.map((metric) => ({
+    value: metric.key,
+    label: metric.label
+  }));
+}
+
+function sourceColorOptions(): { value: SourceColorMode; label: string }[] {
+  return [
+    { value: "confidence", label: "Datenvertrauen" },
+    { value: "sourceKind", label: "Quellentyp" },
+    { value: "manufacturer", label: "Hersteller" },
+    { value: "isoType", label: "ISO-Typ" },
+    ...SOURCE_PLOT_METRICS.map((metric) => ({
+      value: metric.key,
+      label: metric.label
+    }))
+  ];
+}
+
+function sourcePlotSelect<T extends string>(
+  field: keyof SourcePlotState,
+  label: string,
+  value: T,
+  options: { value: T; label: string }[]
+): string {
+  return `
+    <label class="field">
+      <span>${escapeHtml(label)}</span>
+      <select data-source-plot="${field}">
+        ${options
+          .map(
+            (option) =>
+              `<option value="${escapeHtml(option.value)}" ${option.value === value ? "selected" : ""}>${escapeHtml(
+                option.label
+              )}</option>`
+          )
+          .join("")}
+      </select>
+    </label>
+  `;
+}
+
+function sourceMetricByKey(key: SourcePlotMetricKey): SourcePlotMetric {
+  const metric = SOURCE_PLOT_METRICS.find((item) => item.key === key);
+  if (!metric) {
+    throw new Error(`Unbekannte Quellenplot-Metrik: ${key}`);
+  }
+  return metric;
+}
+
+function isSourceMetricKey(value: SourceColorMode): value is SourcePlotMetricKey {
+  return SOURCE_PLOT_METRICS.some((metric) => metric.key === value);
+}
+
+function buildSourceColorScale(
+  mode: SourceColorMode,
+  balloons: BalloonModel[]
+): { label: string; colorFor: (balloon: BalloonModel) => string; legendHtml: string } {
+  if (isSourceMetricKey(mode)) {
+    const metric = sourceMetricByKey(mode);
+    const domain = expandedDomain(balloons.map((balloon) => metric.value(balloon)).filter(Number.isFinite));
+
+    return {
+      label: metric.label,
+      colorFor: (balloon) => interpolateColor((metric.value(balloon) - domain[0]) / (domain[1] - domain[0])),
+      legendHtml: `
+        <div class="numeric-legend">
+          <span style="background: ${interpolateColor(0)}"></span>
+          <span style="background: ${interpolateColor(0.5)}"></span>
+          <span style="background: ${interpolateColor(1)}"></span>
+        </div>
+        <div class="legend-range">
+          <small>${formatMetricValue(metric, domain[0])}</small>
+          <small>${formatMetricValue(metric, domain[1])}</small>
+        </div>
+      `
+    };
+  }
+
+  const labelByMode: Record<Exclude<SourceColorMode, SourcePlotMetricKey>, string> = {
+    sourceKind: "Quellentyp",
+    confidence: "Datenvertrauen",
+    manufacturer: "Hersteller",
+    isoType: "ISO-Typ"
+  };
+  const values = Array.from(new Set(balloons.map((balloon) => sourceCategoryValue(balloon, mode))));
+  const palette = ["#1f7a5a", "#2f66b3", "#b83a48", "#9a6b10", "#7c3aed", "#0f766e", "#b45309"];
+  const colorMap = new Map(values.map((value, index) => [value, palette[index % palette.length]]));
+
+  return {
+    label: labelByMode[mode],
+    colorFor: (balloon) => colorMap.get(sourceCategoryValue(balloon, mode)) ?? "#667085",
+    legendHtml: values
+      .map(
+        (value) => `
+          <span class="legend-item">
+            <i style="background: ${colorMap.get(value)}"></i>${escapeHtml(value)}
+          </span>
+        `
+      )
+      .join("")
+  };
+}
+
+function sourceCategoryValue(balloon: BalloonModel, mode: SourceColorMode): string {
+  if (mode === "sourceKind") {
+    return balloon.sourceKind ?? "unbekannt";
+  }
+  if (mode === "confidence") {
+    return sourceConfidenceLabel(balloon.confidence);
+  }
+  if (mode === "manufacturer") {
+    return balloon.manufacturer ?? "unbekannt";
+  }
+  if (mode === "isoType") {
+    return balloon.isoType ?? "nicht gesetzt";
+  }
+  return String(sourceMetricByKey(mode).value(balloon));
+}
+
+function sourceConfidenceLabel(confidence: BalloonModel["confidence"]): string {
+  if (confidence === "direct") {
+    return "direkt";
+  }
+  if (confidence === "estimated") {
+    return "geschaetzt";
+  }
+  if (confidence === "extrapolated") {
+    return "extrapoliert";
+  }
+  return "unbekannt";
+}
+
+function sourceTooltip(balloon: BalloonModel): string {
+  const isoMargin =
+    balloon.isoBurstDiameterMinM === undefined
+      ? "-"
+      : `${formatNumber(balloon.baseBurstDiameterM - balloon.isoBurstDiameterMinM, 2)} m`;
+
+  return [
+    balloon.name,
+    `Masse: ${formatNumber(balloon.baseMassKg, 2)} kg`,
+    `Kosten: ${formatCurrency(balloon.baseCostEur)}`,
+    `Berst: ${formatNumber(balloon.baseBurstDiameterM, 2)} m`,
+    `ISO-Marge: ${isoMargin}`,
+    `Quelle: ${balloon.sourceLabel ?? "-"}`
+  ].join("\n");
+}
+
+function sourceGridTicks(
+  xDomain: [number, number],
+  yDomain: [number, number],
+  x: (value: number) => number,
+  y: (value: number) => number,
+  width: number,
+  height: number,
+  pad: { top: number; right: number; bottom: number; left: number },
+  xMetric: SourcePlotMetric,
+  yMetric: SourcePlotMetric
+): string {
+  const xTicks = sourceTicks(xDomain);
+  const yTicks = sourceTicks(yDomain);
+
+  return `
+    ${xTicks
+      .map(
+        (tick) => `
+          <line x1="${x(tick)}" y1="${pad.top}" x2="${x(tick)}" y2="${height - pad.bottom}" class="grid-line"></line>
+          <text x="${x(tick)}" y="${height - pad.bottom + 22}" class="tick">${formatMetricValue(xMetric, tick)}</text>
+        `
+      )
+      .join("")}
+    ${yTicks
+      .map(
+        (tick) => `
+          <line x1="${pad.left}" y1="${y(tick)}" x2="${width - pad.right}" y2="${y(tick)}" class="grid-line"></line>
+          <text x="${pad.left - 10}" y="${y(tick) + 4}" text-anchor="end" class="tick">${formatMetricValue(
+            yMetric,
+            tick
+          )}</text>
+        `
+      )
+      .join("")}
+  `;
+}
+
+function costIsoLines(
+  points: { x: number; y: number; cost: number }[],
+  xDomain: [number, number],
+  yDomain: [number, number],
+  x: (value: number) => number,
+  y: (value: number) => number,
+  width: number,
+  height: number,
+  pad: { top: number; right: number; bottom: number; left: number },
+  xMetric: SourcePlotMetric,
+  yMetric: SourcePlotMetric
+): string {
+  const costs = points.map((point) => point.cost);
+  const costDomain = expandedDomain(costs);
+  const levels = sourceTicks(costDomain).slice(1, -1);
+
+  if (levels.length === 0) {
+    return "";
+  }
+
+  if (xMetric.key === "baseCostEur") {
+    return levels
+      .map(
+        (level) => `
+          <line x1="${x(level)}" y1="${pad.top}" x2="${x(level)}" y2="${height - pad.bottom}" class="cost-isoline"></line>
+          <text x="${x(level) + 4}" y="${pad.top + 14}" class="isoline-label">${formatCurrency(level)}</text>
+        `
+      )
+      .join("");
+  }
+
+  if (yMetric.key === "baseCostEur") {
+    return levels
+      .map(
+        (level) => `
+          <line x1="${pad.left}" y1="${y(level)}" x2="${width - pad.right}" y2="${y(level)}" class="cost-isoline"></line>
+          <text x="${width - pad.right - 72}" y="${y(level) - 5}" class="isoline-label">${formatCurrency(level)}</text>
+        `
+      )
+      .join("");
+  }
+
+  const plane = fitCostPlane(points);
+  if (!plane) {
+    return "";
+  }
+
+  return levels
+    .map((level) => {
+      const segment = costContourSegment(level, plane, xDomain, yDomain);
+      if (!segment) {
+        return "";
+      }
+      const [a, b] = segment;
+      return `
+        <line x1="${x(a.x)}" y1="${y(a.y)}" x2="${x(b.x)}" y2="${y(b.y)}" class="cost-isoline"></line>
+        <text x="${(x(a.x) + x(b.x)) / 2 + 4}" y="${(y(a.y) + y(b.y)) / 2 - 4}" class="isoline-label">${formatCurrency(
+          level
+        )}</text>
+      `;
+    })
+    .join("");
+}
+
+function fitCostPlane(points: { x: number; y: number; cost: number }[]): [number, number, number] | null {
+  if (points.length < 3) {
+    return null;
+  }
+
+  const sums = points.reduce(
+    (acc, point) => {
+      acc.n += 1;
+      acc.x += point.x;
+      acc.y += point.y;
+      acc.xx += point.x * point.x;
+      acc.yy += point.y * point.y;
+      acc.xy += point.x * point.y;
+      acc.c += point.cost;
+      acc.xc += point.x * point.cost;
+      acc.yc += point.y * point.cost;
+      return acc;
+    },
+    { n: 0, x: 0, y: 0, xx: 0, yy: 0, xy: 0, c: 0, xc: 0, yc: 0 }
+  );
+
+  return solve3x3(
+    [
+      [sums.n, sums.x, sums.y],
+      [sums.x, sums.xx, sums.xy],
+      [sums.y, sums.xy, sums.yy]
+    ],
+    [sums.c, sums.xc, sums.yc]
+  );
+}
+
+function costContourSegment(
+  level: number,
+  plane: [number, number, number],
+  xDomain: [number, number],
+  yDomain: [number, number]
+): [{ x: number; y: number }, { x: number; y: number }] | null {
+  const [a0, aX, aY] = plane;
+  const candidates: { x: number; y: number }[] = [];
+  const add = (xValue: number, yValue: number) => {
+    const eps = 1e-7;
+    if (
+      xValue >= xDomain[0] - eps &&
+      xValue <= xDomain[1] + eps &&
+      yValue >= yDomain[0] - eps &&
+      yValue <= yDomain[1] + eps
+    ) {
+      candidates.push({ x: clampNumber(xValue, xDomain[0], xDomain[1]), y: clampNumber(yValue, yDomain[0], yDomain[1]) });
+    }
+  };
+
+  if (Math.abs(aY) > 1e-9) {
+    add(xDomain[0], (level - a0 - aX * xDomain[0]) / aY);
+    add(xDomain[1], (level - a0 - aX * xDomain[1]) / aY);
+  }
+  if (Math.abs(aX) > 1e-9) {
+    add((level - a0 - aY * yDomain[0]) / aX, yDomain[0]);
+    add((level - a0 - aY * yDomain[1]) / aX, yDomain[1]);
+  }
+
+  const unique = candidates.filter(
+    (candidate, index) =>
+      candidates.findIndex(
+        (other) => Math.hypot(other.x - candidate.x, other.y - candidate.y) < 1e-6
+      ) === index
+  );
+
+  return unique.length >= 2 ? [unique[0], unique[1]] : null;
+}
+
+function solve3x3(matrix: number[][], vector: number[]): [number, number, number] | null {
+  const rows = matrix.map((row, index) => [...row, vector[index]]);
+
+  for (let pivot = 0; pivot < 3; pivot += 1) {
+    let best = pivot;
+    for (let row = pivot + 1; row < 3; row += 1) {
+      if (Math.abs(rows[row][pivot]) > Math.abs(rows[best][pivot])) {
+        best = row;
+      }
+    }
+    if (Math.abs(rows[best][pivot]) < 1e-9) {
+      return null;
+    }
+    [rows[pivot], rows[best]] = [rows[best], rows[pivot]];
+    const divisor = rows[pivot][pivot];
+    for (let col = pivot; col < 4; col += 1) {
+      rows[pivot][col] /= divisor;
+    }
+    for (let row = 0; row < 3; row += 1) {
+      if (row === pivot) {
+        continue;
+      }
+      const factor = rows[row][pivot];
+      for (let col = pivot; col < 4; col += 1) {
+        rows[row][col] -= factor * rows[pivot][col];
+      }
+    }
+  }
+
+  return [rows[0][3], rows[1][3], rows[2][3]];
+}
+
+function sourceTicks(domain: [number, number]): number[] {
+  const [min, max] = domain;
+  return [0, 0.25, 0.5, 0.75, 1].map((ratio) => min + (max - min) * ratio);
+}
+
+function expandedDomain(values: number[]): [number, number] {
+  const finite = values.filter(Number.isFinite);
+  if (finite.length === 0) {
+    return [0, 1];
+  }
+  const min = Math.min(...finite);
+  const max = Math.max(...finite);
+  if (min === max) {
+    const pad = Math.max(1, Math.abs(min) * 0.1);
+    return [min - pad, max + pad];
+  }
+  const pad = (max - min) * 0.08;
+  return [min - pad, max + pad];
+}
+
+function formatMetricValue(metric: SourcePlotMetric, value: number): string {
+  if (metric.key === "baseCostEur") {
+    return formatCurrency(value);
+  }
+  if (metric.unit === "m" || metric.unit === "kg" || metric.unit === "m3") {
+    return formatNumber(value, value >= 10 ? 1 : 2);
+  }
+  return formatNumber(value, 0);
+}
+
+function sourceLink(label: string, url: string | undefined): string {
+  if (!url) {
+    return escapeHtml(label);
+  }
+  const target = url.startsWith("http") ? ` target="_blank" rel="noreferrer"` : "";
+  return `<a href="${escapeHtml(url)}"${target}>${escapeHtml(label)}</a>`;
+}
+
+function interpolateColor(ratio: number): string {
+  const clamped = clampNumber(ratio, 0, 1);
+  const start = [47, 102, 179];
+  const mid = [31, 122, 90];
+  const end = [184, 58, 72];
+  const from = clamped < 0.5 ? start : mid;
+  const to = clamped < 0.5 ? mid : end;
+  const local = clamped < 0.5 ? clamped * 2 : (clamped - 0.5) * 2;
+  const channels = from.map((value, index) => Math.round(value + (to[index] - value) * local));
+  return `rgb(${channels[0]} ${channels[1]} ${channels[2]})`;
+}
+
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
 }
 
 function renderValidation(currentReport: OptimizationReport, best: OptimizationCandidate | null): void {
@@ -790,7 +1973,8 @@ function renderValidation(currentReport: OptimizationReport, best: OptimizationC
   const totalCombinations =
     selectedCount(mission.candidateGasIds, catalog.gases.length) *
     selectedCount(mission.candidateMaterialIds, catalog.materials.length) *
-    selectedCount(mission.candidateBalloonIds, catalog.balloons.length);
+    selectedCount(mission.candidateBalloonIds, catalog.balloons.length) *
+    Math.max(1, currentReport.gliderDesignSpace.feasibleCount);
   const validShare = totalCombinations > 0 ? currentReport.candidates.length / totalCombinations : 0;
   const dz = Math.max(1, mission.targetAltitudeM / INTEGRATION_STEPS);
   const checks = buildValidationChecks(currentReport, best, totalCombinations, dz);
@@ -808,7 +1992,7 @@ function renderValidation(currentReport: OptimizationReport, best: OptimizationC
         Die Herangehensweise ist fuer eine fruehe, kostengetriebene Vorauslegung plausibel:
         diskrete Modellkandidaten werden mit einem konsistenten idealgas- und ISA-basierten
         Auftriebsmodell simuliert, danach wird pro Kombination die kleinste machbare Fuellung
-        und damit das Kostenminimum bestimmt.
+        und damit das Kostenminimum im linearen Smooth-Gasmodell bestimmt.
       </p>
       <p>
         Sie ist kein Sicherheits- oder Freigabenachweis. Herstellerdaten, reale Windprofile,
@@ -824,6 +2008,7 @@ function renderValidation(currentReport: OptimizationReport, best: OptimizationC
       ["abgelehnte Kombinationen", `${currentReport.rejected.length}`],
       ["Integrationsschritt", `${formatNumber(dz, 1)} m`],
       ["Windbetrag", `${formatNumber(Math.hypot(mission.tailwindMps, mission.crosswindMps), 1)} m/s`],
+      ["Gleitreichweite", `${formatNumber(mission.glideRangeRequiredM / 1000, 1)} km`],
       ["Suchauflosung", `${BINARY_SEARCH_STEPS} Binaerschritte`]
     ])}
   `;
@@ -846,7 +2031,7 @@ function renderValidation(currentReport: OptimizationReport, best: OptimizationC
       <li>Ballonelastizitaet, Alterung, Fertigungstoleranzen und Feuchte fehlen.</li>
       <li>Gas- und Umgebungstemperatur werden gleichgesetzt.</li>
       <li>Fallschirm, Nutzlasttraeger, Tracker und Startprozedur sind nur ueber Riggingmasse angenaehert.</li>
-      <li>Kosten sind Katalogannahmen und muessen durch echte Lieferantenpreise ersetzt werden.</li>
+      <li>Gaspreise sind oeffentliche Preisfits oder Engineering Estimates und muessen vor Beschaffung durch Lieferantenangebote bestaetigt werden.</li>
     </ul>
     <div class="rejection-box">
       <h3>Beispiele abgelehnter Kandidaten</h3>
@@ -875,10 +2060,11 @@ function buildValidationChecks(
         catalog.gases.length > 0 &&
         catalog.materials.length > 0 &&
         catalog.balloons.length > 0 &&
+        catalog.buildClasses.length > 0 &&
         catalog.atmospheres.length > 0
           ? "ok"
           : "fail",
-      evidence: `${catalog.gases.length} Gase, ${catalog.materials.length} Materialien, ${catalog.balloons.length} Ballons, ${catalog.atmospheres.length} Atmosphaeren.`
+      evidence: `${catalog.gases.length} Gase, ${catalog.materials.length} Materialien, ${catalog.balloons.length} Ballons, ${catalog.buildClasses.length} Bauklassen, ${catalog.atmospheres.length} Atmosphaeren.`
     },
     {
       label: "Suchraum",
@@ -901,11 +2087,27 @@ function buildValidationChecks(
     {
       label: "Positive Kostenmodelle",
       state:
-        catalog.gases.every((gas) => gas.costPerM3Eur >= 0 && gas.handlingCostEur >= 0) &&
+        catalog.gases.every(
+          (gas) =>
+            gas.costPerM3Eur >= 0 &&
+            gas.handlingCostEur >= 0 &&
+            (gas.costModel ? gas.costModel.costPerM3Eur >= 0 && gas.costModel.handlingCostEur >= 0 : true)
+        ) &&
         catalog.balloons.every((balloon) => balloon.baseCostEur >= 0)
           ? "ok"
           : "warn",
-      evidence: "Optimierung setzt nichtnegative variable und fixe Kosten voraus."
+      evidence: "Optimierung setzt nichtnegative variable und fixe Smooth-Kosten voraus."
+    },
+    {
+      label: "Quellenabdeckung",
+      state:
+        catalog.balloons.every((balloon) => balloon.sourceLabel && balloon.confidence) &&
+        catalog.gases.every((gas) => gas.sourceIds && gas.sourceIds.length > 0)
+          ? "ok"
+          : "warn",
+      evidence: `${catalog.balloons.filter((balloon) => balloon.confidence === "direct").length} direkte Ballon-Shopmodelle, ${catalog.gases.filter(
+        (gas) => gas.category === "direct-public-price"
+      ).length} direkt bepreiste Gasmodelle, ${catalog.gases.filter((gas) => gas.category === "derived-mixture").length} Gas-Estimates.`
     },
     {
       label: "Windmodell",
@@ -933,12 +2135,27 @@ function buildValidationChecks(
       evidence: `${best.balloonName} / ${best.materialName} / ${best.gasName} ist gueltig.`
     },
     {
-      label: "Zeitconstraint",
+      label: "Aufstiegszeit",
       state: best.simulation.elapsedSeconds <= mission.maxDurationMin * 60 ? "ok" : "fail",
       evidence: `${formatNumber(best.simulation.elapsedSeconds / 60, 1)} min von ${formatNumber(
         mission.maxDurationMin,
         1
       )} min erlaubt.`
+    },
+    {
+      label: "Gesamtzeit",
+      state:
+        mission.deliveryTimeMaxMin <= 0 ||
+        best.simulation.elapsedSeconds + best.gliderDesign.totalElapsedSeconds <= mission.deliveryTimeMaxMin * 60
+          ? "ok"
+          : "fail",
+      evidence:
+        mission.deliveryTimeMaxMin <= 0
+          ? "Kein Gesamtzeitlimit gesetzt."
+          : `${formatNumber((best.simulation.elapsedSeconds + best.gliderDesign.totalElapsedSeconds) / 60, 1)} min von ${formatNumber(
+              mission.deliveryTimeMaxMin,
+              1
+            )} min erlaubt.`
     },
     {
       label: "Berstreserve",
@@ -949,6 +2166,14 @@ function buildValidationChecks(
       label: "Freier Auftrieb",
       state: best.simulation.freeLiftKg > 0 ? "ok" : "fail",
       evidence: `${formatNumber(best.simulation.freeLiftKg, 2)} kg am Start.`
+    },
+    {
+      label: "Glider-Reichweite",
+      state: best.gliderDesign.feasible ? "ok" : "fail",
+      evidence: `${formatNumber(best.gliderDesign.groundRangeM / 1000, 1)} km erreicht, ${formatNumber(
+        mission.glideRangeRequiredM / 1000,
+        1
+      )} km gefordert.`
     },
     {
       label: "Kostenminimum im diskreten Suchraum",
@@ -962,29 +2187,53 @@ function buildValidationChecks(
 
 function gasModelCard(gas: GasModel, maxGasCost: number): string {
   const effectiveMassGPerMol = effectiveGasMolarMass(gas) * 1000;
-  const liftProxy = Math.max(0, MOLAR_MASS_AIR_KG_PER_MOL - effectiveGasMolarMass(gas));
+  const netLiftKgPerM3 = gas.netLiftKgPerM3AtStd ?? getNetLiftKgPerM3(effectiveGasMolarMass(gas));
   const maxLiftProxy = Math.max(
-    ...catalog.gases.map((item) => Math.max(0, MOLAR_MASS_AIR_KG_PER_MOL - effectiveGasMolarMass(item))),
+    ...catalog.gases.map((item) => item.netLiftKgPerM3AtStd ?? getNetLiftKgPerM3(effectiveGasMolarMass(item))),
     1e-6
   );
+  const costModel = gas.costModel;
+  const range = costModel?.validQuantityRangeM3;
+  const badge = gas.ui?.badge ?? gas.safety?.riskLevel ?? gas.category ?? "Gas";
+  const costBadge =
+    costModel?.confidence === "engineering-estimate"
+      ? "engineering estimate"
+      : costModel?.modelType === "linear-fit"
+        ? "public price fit"
+        : "cost model";
+  const warnings = [
+    gas.safety?.warningShort,
+    costModel?.confidence === "engineering-estimate" ? "Kosten aus Komponentenpreisen abgeleitet." : undefined
+  ].filter(Boolean);
 
   return `
     <article class="model-card">
       <div class="model-title">
-        <span class="swatch" style="background: ${safeColor(gas.color)}"></span>
+        <span class="swatch" style="background: ${safeColor(gas.ui?.color ?? gas.color)}"></span>
         <strong>${escapeHtml(gas.name)}</strong>
+      </div>
+      <div class="tag-row">
+        <span class="tag">${escapeHtml(badge)}</span>
+        <span class="tag">${escapeHtml(costBadge)}</span>
       </div>
       ${valueGrid([
         ["M", `${formatNumber(gas.molarMassKgPerMol * 1000, 3)} g/mol`],
         ["M effektiv", `${formatNumber(effectiveMassGPerMol, 3)} g/mol`],
-        ["Reinheit", `${formatNumber(gas.purity * 100, 1)} %`],
+        ["Zusammensetzung", gas.purityDisplay ?? `${formatNumber(gas.purity * 100, 1)} %`],
+        ["Nettoauftrieb", `${formatNumber(netLiftKgPerM3, 3)} kg/m3`],
         ["Preis", `${formatCurrency(gas.costPerM3Eur)} / m3`],
-        ["Handling", formatCurrency(gas.handlingCostEur)]
+        ["Handling", formatCurrency(gas.handlingCostEur)],
+        ["Gueltig", range ? `${formatNumber(range[0], 1)}-${formatNumber(range[1], 1)} m3` : "-"]
       ])}
       <div class="model-bars">
-        <span>Auftriebspotential ${miniBar(liftProxy, maxLiftProxy, "var(--info)")}</span>
+        <span>Nettoauftrieb ${miniBar(netLiftKgPerM3, maxLiftProxy, "var(--info)")}</span>
         <span>Gaspreis ${miniBar(gas.costPerM3Eur, maxGasCost, "var(--danger)")}</span>
       </div>
+      ${
+        warnings.length > 0
+          ? `<ul class="warning-list">${warnings.map((warning) => `<li>${escapeHtml(warning ?? "")}</li>`).join("")}</ul>`
+          : ""
+      }
     </article>
   `;
 }
@@ -1044,6 +2293,7 @@ function resolveSelectedModels(best: OptimizationCandidate): SelectedModels | nu
     gas,
     balloon,
     material,
+    gliderDesign: best.gliderDesign,
     materializedBalloon: materializeBalloon(balloon, material)
   };
 }
@@ -1062,6 +2312,30 @@ function numberField(
       <span>${label}</span>
       <input data-field="${String(id)}" type="number" min="${min}" max="${max}" step="${step}" value="${value}" />
       <small>${unit}</small>
+    </label>
+  `;
+}
+
+function selectField(
+  id: keyof MissionParameters,
+  label: string,
+  value: string,
+  options: [string, string][]
+): string {
+  return `
+    <label class="field">
+      <span>${escapeHtml(label)}</span>
+      <select data-select-field="${String(id)}">
+        ${options
+          .map(
+            ([optionValue, optionLabel]) =>
+              `<option value="${escapeHtml(optionValue)}" ${optionValue === value ? "selected" : ""}>${escapeHtml(
+                optionLabel
+              )}</option>`
+          )
+          .join("")}
+      </select>
+      <small>-</small>
     </label>
   `;
 }
@@ -1178,6 +2452,9 @@ function validateCatalog(value: ModelCatalog): void {
   if (!Array.isArray(value.balloons) || value.balloons.length === 0) {
     throw new Error("Mindestens ein Ballonmodell ist erforderlich.");
   }
+  if (!Array.isArray(value.buildClasses) || value.buildClasses.length === 0) {
+    throw new Error("Mindestens eine Glider-Bauklasse ist erforderlich.");
+  }
   if (!Array.isArray(value.atmospheres) || value.atmospheres.length === 0) {
     throw new Error("Mindestens ein Atmosphaerenmodell ist erforderlich.");
   }
@@ -1214,6 +2491,72 @@ function tickLabels(
     })
     .join("");
   return `${timeTicks}${altitudeTicks}`;
+}
+
+function glideTickLabels(
+  maxRangeM: number,
+  maxAltitudeM: number,
+  x: (rangeM: number) => number,
+  y: (altitudeM: number) => number,
+  height: number,
+  pad: { bottom: number; left: number }
+): string {
+  const rangeTicks = [0, 0.25, 0.5, 0.75, 1]
+    .map((ratio) => {
+      const rangeM = maxRangeM * ratio;
+      return `<text x="${x(rangeM)}" y="${height - pad.bottom + 22}" class="tick">${formatNumber(
+        rangeM / 1000,
+        0
+      )}</text>`;
+    })
+    .join("");
+  const altitudeTicks = [0, 0.25, 0.5, 0.75, 1]
+    .map((ratio) => {
+      const altitudeM = maxAltitudeM * ratio;
+      return `<text x="${pad.left - 10}" y="${y(altitudeM) + 4}" text-anchor="end" class="tick">${formatNumber(
+        altitudeM,
+        0
+      )}</text>`;
+    })
+    .join("");
+  return `${rangeTicks}${altitudeTicks}`;
+}
+
+function designSpaceColor(status: "green" | "yellow" | "red", rangeRatio: number): string {
+  const intensity = Math.max(0.25, Math.min(1, rangeRatio));
+  if (status === "red") {
+    return `rgba(184, 58, 72, ${0.35 + intensity * 0.45})`;
+  }
+  if (status === "yellow") {
+    return `rgba(198, 137, 38, ${0.35 + intensity * 0.45})`;
+  }
+  return `rgba(39, 140, 95, ${0.35 + intensity * 0.45})`;
+}
+
+function designSpaceMetricValue(point: DesignSpacePoint): number {
+  if (mission.gliderHeatmapMetric === "totalCost") {
+    return point.totalCostEur ?? point.gliderCostEur ?? 0;
+  }
+  if (mission.gliderHeatmapMetric === "gliderCost") {
+    return point.gliderCostEur ?? 0;
+  }
+  if (mission.gliderHeatmapMetric === "time") {
+    return point.flightTimeSeconds / 60;
+  }
+  if (mission.gliderHeatmapMetric === "mach") {
+    return point.maxMach;
+  }
+  if (mission.gliderHeatmapMetric === "reynolds") {
+    return Math.log10(Math.max(1, point.minReynolds));
+  }
+  if (mission.gliderHeatmapMetric === "range") {
+    return point.groundRangeM / 1000;
+  }
+  return point.status === "green" ? 1 : point.status === "yellow" ? 0.7 : 0.2;
+}
+
+function buildClassName(id: string): string {
+  return catalog.buildClasses.find((item) => item.id === id)?.name ?? id;
 }
 
 function selectedCount(ids: string[], fallbackCount: number): number {
