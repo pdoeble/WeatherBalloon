@@ -87,12 +87,25 @@ export interface BalloonMaterialModel {
 
 export type BalloonSourceKind = "shop" | "standard" | "market-estimate";
 export type BalloonConfidence = "direct" | "estimated" | "extrapolated";
+export type BalloonCostModel =
+  | {
+      modelType: "fixed-offer";
+      fixedCostEur: number;
+      sourceId?: string;
+    }
+  | {
+      modelType: "mass-fit";
+      fitId: string;
+      marketKey: string;
+      sourceId?: string;
+    };
 
 export interface BalloonModel {
   id: string;
   name: string;
   baseMassKg: number;
   baseCostEur: number;
+  costModel?: BalloonCostModel;
   baseBurstDiameterM: number;
   minLaunchDiameterM: number;
   maxLaunchDiameterM: number;
@@ -202,6 +215,7 @@ export interface CatalogSource {
 }
 
 export interface MissionParameters {
+  selectedPayloadId?: string;
   payloadKg: number;
   targetAltitudeM: number;
   maxDurationMin: number;

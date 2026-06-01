@@ -12,6 +12,7 @@ import {
 import { BINARY_SEARCH_STEPS, optimizeMission } from "./domain/optimizer";
 import {
   effectiveGasMolarMass,
+  estimateBurstAltitudeFromLaunchVolume,
   getNetLiftKgPerM3,
   INTEGRATION_STEPS,
   materializeBalloon,
@@ -20,6 +21,7 @@ import {
 import type {
   BalloonMaterialModel,
   BalloonModel,
+  AtmosphereModel,
   CatalogSource,
   DesignSpacePoint,
   GasModel,
@@ -34,6 +36,10 @@ import type {
 
 type ActiveTab = "result" | "glider" | "calculation" | "models" | "sources" | "validation";
 type CheckState = "ok" | "warn" | "fail";
+type PlotId = "trajectory" | "glide" | "designSpace" | "gliderProfile" | "sourceScatter";
+type AxisField = "xMin" | "xMax" | "yMin" | "yMax";
+type AxisName = "x" | "y";
+type GliderProfileMetric = "normalized" | "tas" | "mach" | "logRe" | "dynamicPressure" | "glideRatio";
 type SourcePlotMetricKey =
   | "baseMassKg"
   | "baseCostEur"
@@ -60,7 +66,7 @@ interface SourcePlotMetric {
   key: SourcePlotMetricKey;
   label: string;
   unit: string;
-  value: (balloon: BalloonModel) => number;
+  value: (balloon: BalloonModel) => number | null;
 }
 
 interface SourcePlotState {
@@ -70,15 +76,45 @@ interface SourcePlotState {
   color: SourceColorMode;
 }
 
+interface AxisState {
+  xMin: number | null;
+  xMax: number | null;
+  yMin: number | null;
+  yMax: number | null;
+}
+
+interface GliderProfileMetricDefinition {
+  key: GliderProfileMetric;
+  label: string;
+  axisLabel: string;
+  value: (point: GliderDesignResult["trajectory"][number]) => number;
+  format: (value: number) => string;
+}
+
+interface ProfileSeries {
+  label: string;
+  className: string;
+  points: { altitudeM: number; value: number }[];
+}
+
 let catalog: ModelCatalog = structuredClone(defaultCatalog);
 let mission: MissionParameters = structuredClone(defaultMission);
 let report: OptimizationReport = optimizeMission(catalog, mission);
 let activeTab: ActiveTab = "result";
+let delegatedPlotEventsBound = false;
+let gliderProfileMetric: GliderProfileMetric = "normalized";
 let sourcePlotState: SourcePlotState = {
   x: "baseMassKg",
   y: "baseBurstDiameterM",
   size: "baseCostEur",
   color: "confidence"
+};
+let plotAxisState: Record<PlotId, AxisState> = {
+  trajectory: emptyAxisState(),
+  glide: emptyAxisState(),
+  designSpace: emptyAxisState(),
+  gliderProfile: emptyAxisState(),
+  sourceScatter: emptyAxisState()
 };
 
 const SOURCE_PLOT_METRICS: SourcePlotMetric[] = [
@@ -128,7 +164,7 @@ const SOURCE_PLOT_METRICS: SourcePlotMetric[] = [
     key: "averageBurstAltitudeM",
     label: "mittl. Platzhoehe",
     unit: "m",
-    value: (balloon) => balloon.averageBurstAltitudeM ?? 0
+    value: (balloon) => sourceBurstAltitudeInfo(balloon).value
   },
   {
     key: "isoBurstDiameterMinM",
@@ -151,6 +187,51 @@ const SOURCE_PLOT_METRICS: SourcePlotMetric[] = [
   }
 ];
 
+const GLIDER_PROFILE_METRICS: GliderProfileMetricDefinition[] = [
+  {
+    key: "normalized",
+    label: "Alle normiert",
+    axisLabel: "normiert [-]",
+    value: () => 0,
+    format: (value) => formatNumber(value, 2)
+  },
+  {
+    key: "tas",
+    label: "TAS",
+    axisLabel: "TAS [m/s]",
+    value: (point) => point.trueAirspeedMps,
+    format: (value) => `${formatNumber(value, 0)} m/s`
+  },
+  {
+    key: "mach",
+    label: "Mach",
+    axisLabel: "Mach [-]",
+    value: (point) => point.mach,
+    format: (value) => formatNumber(value, 2)
+  },
+  {
+    key: "logRe",
+    label: "log Re",
+    axisLabel: "log10(Re) [-]",
+    value: (point) => Math.log10(Math.max(1, point.reynolds)),
+    format: (value) => formatNumber(value, 2)
+  },
+  {
+    key: "dynamicPressure",
+    label: "q",
+    axisLabel: "q [Pa]",
+    value: (point) => point.dynamicPressurePa,
+    format: (value) => `${formatNumber(value, 0)} Pa`
+  },
+  {
+    key: "glideRatio",
+    label: "Gleitzahl",
+    axisLabel: "E [-]",
+    value: (point) => point.glideRatio,
+    format: (value) => formatNumber(value, 1)
+  }
+];
+
 const appRoot = requireAppRoot();
 
 renderShell();
@@ -168,126 +249,154 @@ function renderShell(): void {
           <span class="status-pill" id="candidate-count">0 Setups</span>
         </div>
 
-        <form id="mission-form" class="control-grid">
-          ${numberField("payloadKg", "Nutzlast", mission.payloadKg, "kg", 0.1, 50, 0.1)}
-          ${numberField(
-            "targetAltitudeM",
-            "Zielhoehe",
-            mission.targetAltitudeM,
-            "m",
-            500,
-            45_000,
-            100
+        <form id="mission-form" class="mission-form">
+          ${missionGroup(
+            "Mission",
+            "Nutzlast, Ziel und harte Zeit-/Reichweitenanforderungen.",
+            `
+              ${numberField("payloadKg", "Glider-Nutzlast", mission.payloadKg, "kg", 0.1, 50, 0.1)}
+              ${numberField(
+                "targetAltitudeM",
+                "Aussetz-/Zielhoehe",
+                mission.targetAltitudeM,
+                "m",
+                500,
+                45_000,
+                100
+              )}
+              ${numberField(
+                "glideRangeRequiredM",
+                "Reichweite",
+                mission.glideRangeRequiredM,
+                "m",
+                1_000,
+                1_000_000,
+                1_000
+              )}
+              ${numberField(
+                "glideEndAltitudeM",
+                "Endhoehe",
+                mission.glideEndAltitudeM,
+                "m",
+                0,
+                5_000,
+                100
+              )}
+              ${numberField(
+                "deliveryTimeMaxMin",
+                "Max. Gesamtzeit",
+                mission.deliveryTimeMaxMin,
+                "min",
+                0,
+                600,
+                1
+              )}
+              ${selectField("missionMode", "Gleitmodus", mission.missionMode, [
+                ["immediate_glide", "Immediate Glide"],
+                ["delayed_glide", "Delayed Glide"]
+              ])}
+            `
           )}
-          ${numberField(
-            "maxDurationMin",
-            "Max. Aufstieg",
-            mission.maxDurationMin,
-            "min",
-            10,
-            600,
-            1
+
+          ${missionGroup(
+            "Umgebung",
+            "Konstante Windkomponenten und Atmosphaerenmodell.",
+            `
+              ${numberField("tailwindMps", "Rueckenwind", mission.tailwindMps, "m/s", -50, 50, 0.1)}
+              ${numberField("crosswindMps", "Seitenwind", mission.crosswindMps, "m/s", -50, 50, 0.1)}
+              <label class="field full">
+                <span>Atmosphaere</span>
+                <select id="atmosphere-select">
+                  ${catalog.atmospheres
+                    .map(
+                      (atmosphere) =>
+                        `<option value="${escapeHtml(atmosphere.id)}" ${
+                          atmosphere.id === mission.atmosphereId ? "selected" : ""
+                        }>${escapeHtml(atmosphere.name)}</option>`
+                    )
+                    .join("")}
+                </select>
+                <small>-</small>
+              </label>
+              ${numberField(
+                "glideActivationAltitudeM",
+                "Aktivierungshoehe",
+                mission.glideActivationAltitudeM,
+                "m",
+                500,
+                45_000,
+                100
+              )}
+              ${numberField(
+                "transitionSinkRateMps",
+                "Uebergang sinkt",
+                mission.transitionSinkRateMps,
+                "m/s",
+                1,
+                120,
+                1
+              )}
+            `
           )}
-          ${numberField(
-            "deliveryTimeMaxMin",
-            "Max. Gesamtzeit",
-            mission.deliveryTimeMaxMin,
-            "min",
-            0,
-            600,
-            1
+
+          ${missionGroup(
+            "Ballon-Aufstieg",
+            "Massenaufschlag und maximale Aufstiegsphase fuer die Ballonsuche.",
+            `
+              ${numberField(
+                "maxDurationMin",
+                "Max. Aufstieg",
+                mission.maxDurationMin,
+                "min",
+                10,
+                600,
+                1
+              )}
+              ${numberField("riggingMassKg", "Rigging", mission.riggingMassKg, "kg", 0, 20, 0.05)}
+              ${numberField(
+                "safetyMarginPct",
+                "Sicherheitsmarge",
+                mission.safetyMarginPct,
+                "%",
+                0,
+                50,
+                1
+              )}
+            `
           )}
-          ${numberField("riggingMassKg", "Rigging", mission.riggingMassKg, "kg", 0, 20, 0.05)}
-          ${numberField(
-            "safetyMarginPct",
-            "Sicherheitsmarge",
-            mission.safetyMarginPct,
-            "%",
-            0,
-            50,
-            1
+
+          ${missionGroup(
+            "Glider Design-Space",
+            "Raster fuer Fluegelflaeche, Streckung und Bauklasse.",
+            `
+              ${numberField("vAirMinMps", "TAS min", mission.vAirMinMps, "m/s", 0, 200, 1)}
+              ${numberField("vAirMaxMps", "TAS max", mission.vAirMaxMps, "m/s", 20, 400, 1)}
+              ${numberField("gliderWingAreaMinM2", "S min", mission.gliderWingAreaMinM2, "m2", 0.1, 20, 0.1)}
+              ${numberField("gliderWingAreaMaxM2", "S max", mission.gliderWingAreaMaxM2, "m2", 0.2, 40, 0.1)}
+              ${numberField("gliderWingAreaSteps", "S Schritte", mission.gliderWingAreaSteps, "-", 3, 60, 1)}
+              ${numberField("gliderAspectRatioMin", "AR min", mission.gliderAspectRatioMin, "-", 3, 40, 0.5)}
+              ${numberField("gliderAspectRatioMax", "AR max", mission.gliderAspectRatioMax, "-", 4, 50, 0.5)}
+              ${numberField("gliderAspectRatioSteps", "AR Schritte", mission.gliderAspectRatioSteps, "-", 3, 60, 1)}
+              ${selectField(
+                "gliderBuildClassId",
+                "Bauklasse",
+                mission.gliderBuildClassId,
+                catalog.buildClasses.map((item) => [item.id, item.name])
+              )}
+              ${numberField("gliderSpanMaxM", "Spannweite max", mission.gliderSpanMaxM, "m", 1, 80, 0.1)}
+              ${numberField("gliderThicknessRatio", "t/c", mission.gliderThicknessRatio, "-", 0.05, 0.2, 0.01)}
+              ${numberField("gliderTaperRatio", "Zuspitzung", mission.gliderTaperRatio, "-", 0.2, 1, 0.05)}
+              ${selectField("gliderHeatmapMetric", "Heatmap", mission.gliderHeatmapMetric, [
+                ["feasibility", "Feasibility"],
+                ["totalCost", "Gesamtkosten"],
+                ["gliderCost", "Gliderkosten"],
+                ["range", "Reichweite"],
+                ["time", "Zeit"],
+                ["mach", "Mach max"],
+                ["reynolds", "Re min"]
+              ])}
+            `
           )}
-          ${numberField("tailwindMps", "Rueckenwind", mission.tailwindMps, "m/s", -50, 50, 0.1)}
-          ${numberField("crosswindMps", "Seitenwind", mission.crosswindMps, "m/s", -50, 50, 0.1)}
-          ${numberField(
-            "glideRangeRequiredM",
-            "Gleitreichweite",
-            mission.glideRangeRequiredM,
-            "m",
-            1_000,
-            1_000_000,
-            1_000
-          )}
-          ${numberField(
-            "glideEndAltitudeM",
-            "Gleit-Endhoehe",
-            mission.glideEndAltitudeM,
-            "m",
-            0,
-            5_000,
-            100
-          )}
-          ${selectField("missionMode", "Gleitmodus", mission.missionMode, [
-            ["immediate_glide", "Immediate Glide"],
-            ["delayed_glide", "Delayed Glide"]
-          ])}
-          ${numberField(
-            "glideActivationAltitudeM",
-            "Aktivierungshoehe",
-            mission.glideActivationAltitudeM,
-            "m",
-            500,
-            45_000,
-            100
-          )}
-          ${numberField(
-            "transitionSinkRateMps",
-            "Sinkrate Uebergang",
-            mission.transitionSinkRateMps,
-            "m/s",
-            1,
-            120,
-            1
-          )}
-          ${numberField("vAirMinMps", "TAS min", mission.vAirMinMps, "m/s", 0, 200, 1)}
-          ${numberField("vAirMaxMps", "TAS max", mission.vAirMaxMps, "m/s", 20, 400, 1)}
-          ${numberField("gliderWingAreaMinM2", "S min", mission.gliderWingAreaMinM2, "m2", 0.1, 20, 0.1)}
-          ${numberField("gliderWingAreaMaxM2", "S max", mission.gliderWingAreaMaxM2, "m2", 0.2, 40, 0.1)}
-          ${numberField("gliderWingAreaSteps", "S Schritte", mission.gliderWingAreaSteps, "-", 3, 60, 1)}
-          ${numberField("gliderAspectRatioMin", "AR min", mission.gliderAspectRatioMin, "-", 3, 40, 0.5)}
-          ${numberField("gliderAspectRatioMax", "AR max", mission.gliderAspectRatioMax, "-", 4, 50, 0.5)}
-          ${numberField("gliderAspectRatioSteps", "AR Schritte", mission.gliderAspectRatioSteps, "-", 3, 60, 1)}
-          ${selectField(
-            "gliderBuildClassId",
-            "Bauklasse",
-            mission.gliderBuildClassId,
-            catalog.buildClasses.map((item) => [item.id, item.name])
-          )}
-          ${numberField("gliderSpanMaxM", "Spannweite max", mission.gliderSpanMaxM, "m", 1, 80, 0.1)}
-          ${numberField("gliderThicknessRatio", "t/c", mission.gliderThicknessRatio, "-", 0.05, 0.2, 0.01)}
-          ${numberField("gliderTaperRatio", "Zuspitzung", mission.gliderTaperRatio, "-", 0.2, 1, 0.05)}
-          ${selectField("gliderHeatmapMetric", "Heatmap", mission.gliderHeatmapMetric, [
-            ["feasibility", "Feasibility"],
-            ["totalCost", "Gesamtkosten"],
-            ["gliderCost", "Gliderkosten"],
-            ["range", "Reichweite"],
-            ["time", "Zeit"],
-            ["mach", "Mach max"],
-            ["reynolds", "Re min"]
-          ])}
-          <label class="field full">
-            <span>Atmosphaere</span>
-            <select id="atmosphere-select">
-              ${catalog.atmospheres
-                .map(
-                  (atmosphere) =>
-                    `<option value="${escapeHtml(atmosphere.id)}" ${
-                      atmosphere.id === mission.atmosphereId ? "selected" : ""
-                    }>${escapeHtml(atmosphere.name)}</option>`
-                )
-                .join("")}
-            </select>
-          </label>
         </form>
 
         <div class="selector-block">
@@ -324,6 +433,7 @@ function renderShell(): void {
               </div>
               <span id="feasibility-badge" class="status-pill">Bereit</span>
             </div>
+            <div id="trajectory-plot-controls" class="plot-controls"></div>
             <div class="chart-wrap">
               <svg id="trajectory-chart" role="img" aria-label="Hoehe ueber Zeit"></svg>
             </div>
@@ -345,6 +455,7 @@ function renderShell(): void {
               </div>
               <span id="glider-status" class="status-pill">-</span>
             </div>
+            <div id="glide-plot-controls" class="plot-controls"></div>
             <div class="chart-wrap">
               <svg id="glide-chart" role="img" aria-label="Glider-Reichweite ueber Hoehe"></svg>
             </div>
@@ -409,6 +520,7 @@ function renderShell(): void {
               </div>
               <span id="glider-space-summary" class="status-pill">-</span>
             </div>
+            <div id="design-space-plot-controls" class="plot-controls"></div>
             <div class="chart-wrap">
               <svg id="design-space-chart" role="img" aria-label="Design-Space Heatmap fuer Fluegelflaeche und Streckung"></svg>
             </div>
@@ -422,6 +534,7 @@ function renderShell(): void {
                   <h2>Mach, TAS, Re</h2>
                 </div>
               </div>
+              <div id="glider-profile-plot-controls" class="plot-controls"></div>
               <div class="chart-wrap">
                 <svg id="glider-profile-chart" role="img" aria-label="Glider Leistungswerte ueber Hoehe"></svg>
               </div>
@@ -613,6 +726,7 @@ function renderShell(): void {
   `;
 
   bindInputs();
+  bindPlotControlEvents();
   updateTabState();
 }
 
@@ -712,6 +826,73 @@ function bindInputs(): void {
   });
 }
 
+function bindPlotControlEvents(): void {
+  if (delegatedPlotEventsBound) {
+    return;
+  }
+
+  appRoot.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) {
+      return;
+    }
+
+    if (target.matches("[data-axis-field]")) {
+      const plotId = target.dataset.plotId as PlotId | undefined;
+      const field = target.dataset.axisField as AxisField | undefined;
+      if (!plotId || !field) {
+        return;
+      }
+      plotAxisState = {
+        ...plotAxisState,
+        [plotId]: {
+          ...plotAxisState[plotId],
+          [field]: parseAxisInput(target.value)
+        }
+      };
+      renderPlotsOnly();
+      return;
+    }
+
+    if (target.matches("[data-profile-metric]")) {
+      gliderProfileMetric = target.value as GliderProfileMetric;
+      plotAxisState = {
+        ...plotAxisState,
+        gliderProfile: emptyAxisState()
+      };
+      renderPlotsOnly();
+    }
+  });
+
+  appRoot.addEventListener("click", (event) => {
+    const button = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>("[data-axis-reset]") : null;
+    if (!button) {
+      return;
+    }
+    const plotId = button.dataset.axisReset as PlotId | undefined;
+    if (!plotId) {
+      return;
+    }
+    plotAxisState = {
+      ...plotAxisState,
+      [plotId]: emptyAxisState()
+    };
+    renderPlotsOnly();
+  });
+
+  delegatedPlotEventsBound = true;
+}
+
+function renderPlotsOnly(): void {
+  const best = report.best;
+  const bestGlider = best?.gliderDesign ?? report.bestGlider;
+  renderTrajectory(best?.simulation.trajectory ?? []);
+  renderGlideTrajectory(bestGlider);
+  renderDesignSpace(report.gliderDesignSpace, best?.gliderDesign ?? null);
+  renderGliderProfile(bestGlider);
+  renderSourceExplorer();
+}
+
 function updateOutputs(): void {
   report = optimizeMission(catalog, mission);
   const best = report.best;
@@ -785,30 +966,65 @@ function renderTrajectory(points: TrajectoryPoint[]): void {
   const height = 320;
   const pad = { top: 24, right: 28, bottom: 42, left: 58 };
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const autoX: [number, number] = [
+    0,
+    Math.max(1, ...points.map((point) => point.elapsedSeconds / 60), mission.maxDurationMin)
+  ];
+  const autoY: [number, number] = [
+    0,
+    Math.max(1, mission.targetAltitudeM, ...points.map((point) => point.altitudeM))
+  ];
+  renderPlotAxisControls("#trajectory-plot-controls", "trajectory", "Zeit", "Hoehe", "min", "m");
 
   if (points.length === 0) {
     svg.innerHTML = `<text x="${width / 2}" y="${height / 2}" text-anchor="middle">Keine gueltige Flugbahn</text>`;
     return;
   }
 
-  const maxTime = Math.max(...points.map((point) => point.elapsedSeconds));
-  const maxAltitude = Math.max(mission.targetAltitudeM, ...points.map((point) => point.altitudeM));
-  const x = (seconds: number) =>
-    pad.left + (seconds / Math.max(1, maxTime)) * (width - pad.left - pad.right);
-  const y = (altitude: number) =>
-    height - pad.bottom - (altitude / Math.max(1, maxAltitude)) * (height - pad.top - pad.bottom);
-  const path = points.map((point) => `${x(point.elapsedSeconds)},${y(point.altitudeM)}`).join(" ");
+  const xDomain = resolveAxisDomain("trajectory", "x", autoX);
+  const yDomain = resolveAxisDomain("trajectory", "y", autoY);
+  const x = (minutes: number) => scaleLinear(minutes, xDomain, pad.left, width - pad.right);
+  const y = (altitude: number) => scaleLinear(altitude, yDomain, height - pad.bottom, pad.top);
+  const path = points.map((point) => `${x(point.elapsedSeconds / 60)},${y(point.altitudeM)}`).join(" ");
   const targetY = y(mission.targetAltitudeM);
+  const clipId = "clip-trajectory";
 
   svg.innerHTML = `
     <rect x="0" y="0" width="${width}" height="${height}" class="chart-bg"></rect>
-    <line x1="${pad.left}" y1="${targetY}" x2="${width - pad.right}" y2="${targetY}" class="target-line"></line>
-    <polyline points="${path}" class="trajectory-line"></polyline>
+    <defs>${clipRect(clipId, width, height, pad)}</defs>
+    ${chartGridTicks(
+      xDomain,
+      yDomain,
+      x,
+      y,
+      width,
+      height,
+      pad,
+      (value) => formatNumber(value, 0),
+      (value) => formatNumber(value, 0)
+    )}
+    ${isInsideDomain(mission.targetAltitudeM, yDomain)
+      ? `<line x1="${pad.left}" y1="${targetY}" x2="${width - pad.right}" y2="${targetY}" class="target-line"></line>`
+      : ""}
+    <polyline points="${path}" class="trajectory-line" clip-path="url(#${clipId})"></polyline>
+    ${sampledPoints(points)
+      .map(
+        (point) => `
+          <circle cx="${x(point.elapsedSeconds / 60)}" cy="${y(point.altitudeM)}" r="3.6" class="plot-point" clip-path="url(#${clipId})">
+            <title>${escapeHtml(
+              `t=${formatNumber(point.elapsedSeconds / 60, 1)} min, h=${formatNumber(point.altitudeM, 0)} m, v=${formatNumber(
+                point.ascentRateMps,
+                2
+              )} m/s`
+            )}</title>
+          </circle>
+        `
+      )
+      .join("")}
     <line x1="${pad.left}" y1="${height - pad.bottom}" x2="${width - pad.right}" y2="${height - pad.bottom}" class="axis"></line>
     <line x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${height - pad.bottom}" class="axis"></line>
     ${axisLabel(pad.left, height - 14, "Zeit [min]")}
     ${axisLabel(18, pad.top + 12, "Hoehe [m]")}
-    ${tickLabels(maxTime, maxAltitude, x, y, height, pad)}
   `;
 }
 
@@ -824,35 +1040,67 @@ function renderGlideTrajectory(glider: GliderDesignResult | null | undefined): v
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
 
   const points = glider?.trajectory ?? [];
+  const releaseDownrangeM = glider?.releaseDownrangeM ?? 0;
+  const relativeRange = (point: (typeof points)[number]) => point.groundRangeM - releaseDownrangeM;
+  const autoX: [number, number] = [
+    Math.min(0, ...points.map((point) => relativeRange(point) / 1000)),
+    Math.max(1, mission.glideRangeRequiredM / 1000, ...points.map((point) => relativeRange(point) / 1000))
+  ];
+  const autoY: [number, number] = [
+    Math.min(mission.glideEndAltitudeM, ...points.map((point) => point.altitudeM), 0),
+    Math.max(1, mission.targetAltitudeM, ...points.map((point) => point.altitudeM))
+  ];
+  renderPlotAxisControls("#glide-plot-controls", "glide", "Reichweite", "Hoehe", "km", "m");
+
   if (!glider || points.length === 0) {
     svg.innerHTML = `<text x="${width / 2}" y="${height / 2}" text-anchor="middle">Keine Glider-Flugbahn</text>`;
     return;
   }
 
-  const releaseDownrangeM = glider.releaseDownrangeM;
-  const relativeRange = (point: (typeof points)[number]) => point.groundRangeM - releaseDownrangeM;
-  const maxRange = Math.max(
-    mission.glideRangeRequiredM,
-    glider.groundRangeM,
-    ...points.map(relativeRange),
-    1
-  );
-  const maxAltitude = Math.max(...points.map((point) => point.altitudeM), mission.targetAltitudeM, 1);
-  const x = (rangeM: number) => pad.left + (rangeM / maxRange) * (width - pad.left - pad.right);
-  const y = (altitudeM: number) =>
-    height - pad.bottom - (altitudeM / maxAltitude) * (height - pad.top - pad.bottom);
-  const path = points.map((point) => `${x(relativeRange(point))},${y(point.altitudeM)}`).join(" ");
-  const requiredX = x(mission.glideRangeRequiredM);
+  const xDomain = resolveAxisDomain("glide", "x", autoX);
+  const yDomain = resolveAxisDomain("glide", "y", autoY);
+  const x = (rangeKm: number) => scaleLinear(rangeKm, xDomain, pad.left, width - pad.right);
+  const y = (altitudeM: number) => scaleLinear(altitudeM, yDomain, height - pad.bottom, pad.top);
+  const path = points.map((point) => `${x(relativeRange(point) / 1000)},${y(point.altitudeM)}`).join(" ");
+  const requiredX = x(mission.glideRangeRequiredM / 1000);
+  const clipId = "clip-glide";
 
   svg.innerHTML = `
     <rect x="0" y="0" width="${width}" height="${height}" class="chart-bg"></rect>
-    <line x1="${requiredX}" y1="${pad.top}" x2="${requiredX}" y2="${height - pad.bottom}" class="target-line"></line>
-    <polyline points="${path}" class="trajectory-line glide-line"></polyline>
+    <defs>${clipRect(clipId, width, height, pad)}</defs>
+    ${chartGridTicks(
+      xDomain,
+      yDomain,
+      x,
+      y,
+      width,
+      height,
+      pad,
+      (value) => formatNumber(value, 0),
+      (value) => formatNumber(value, 0)
+    )}
+    ${isInsideDomain(mission.glideRangeRequiredM / 1000, xDomain)
+      ? `<line x1="${requiredX}" y1="${pad.top}" x2="${requiredX}" y2="${height - pad.bottom}" class="target-line"></line>`
+      : ""}
+    <polyline points="${path}" class="trajectory-line glide-line" clip-path="url(#${clipId})"></polyline>
+    ${sampledPoints(points)
+      .map(
+        (point) => `
+          <circle cx="${x(relativeRange(point) / 1000)}" cy="${y(point.altitudeM)}" r="3.6" class="plot-point glide-point" clip-path="url(#${clipId})">
+            <title>${escapeHtml(
+              `R=${formatNumber(relativeRange(point) / 1000, 1)} km, h=${formatNumber(point.altitudeM, 0)} m, TAS=${formatNumber(
+                point.trueAirspeedMps,
+                0
+              )} m/s, M=${formatNumber(point.mach, 2)}`
+            )}</title>
+          </circle>
+        `
+      )
+      .join("")}
     <line x1="${pad.left}" y1="${height - pad.bottom}" x2="${width - pad.right}" y2="${height - pad.bottom}" class="axis"></line>
     <line x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${height - pad.bottom}" class="axis"></line>
     ${axisLabel(width / 2 - 40, height - 14, "Reichweite [km]")}
     ${axisLabel(18, pad.top + 12, "Hoehe [m]")}
-    ${glideTickLabels(maxRange, maxAltitude, x, y, height, pad)}
   `;
 }
 
@@ -866,6 +1114,7 @@ function renderDesignSpace(space: OptimizationReport["gliderDesignSpace"], selec
   const height = 340;
   const pad = { top: 24, right: 28, bottom: 50, left: 68 };
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  renderPlotAxisControls("#design-space-plot-controls", "designSpace", "Fluegelflaeche S", "Streckung AR", "m2", "-");
 
   if (space.points.length === 0 || space.wingAreasM2.length === 0 || space.aspectRatios.length === 0) {
     svg.innerHTML = `<text x="${width / 2}" y="${height / 2}" text-anchor="middle">Kein Design-Space ohne gueltigen Glider</text>`;
@@ -876,54 +1125,76 @@ function renderDesignSpace(space: OptimizationReport["gliderDesignSpace"], selec
   const areaMax = Math.max(...space.wingAreasM2);
   const arMin = Math.min(...space.aspectRatios);
   const arMax = Math.max(...space.aspectRatios);
+  const xDomain = resolveAxisDomain("designSpace", "x", expandedDomain([areaMin, areaMax]));
+  const yDomain = resolveAxisDomain("designSpace", "y", expandedDomain([arMin, arMax]));
   const metricValues = space.points.map((point) => designSpaceMetricValue(point));
-  const metricMax = Math.max(...metricValues.filter(Number.isFinite), 1);
-  const cellW = (width - pad.left - pad.right) / space.wingAreasM2.length;
-  const cellH = (height - pad.top - pad.bottom) / space.aspectRatios.length;
-  const x = (area: number) =>
-    pad.left + ((area - areaMin) / Math.max(1e-9, areaMax - areaMin)) * (width - pad.left - pad.right - cellW);
-  const y = (ar: number) =>
-    height -
-    pad.bottom -
-    cellH -
-    ((ar - arMin) / Math.max(1e-9, arMax - arMin)) * (height - pad.top - pad.bottom - cellH);
+  const metricDomain = expandedDomain(metricValues.filter(Number.isFinite));
+  const areaStep = gridStep(space.wingAreasM2, xDomain);
+  const arStep = gridStep(space.aspectRatios, yDomain);
+  const x = (area: number) => scaleLinear(area, xDomain, pad.left, width - pad.right);
+  const y = (ar: number) => scaleLinear(ar, yDomain, height - pad.bottom, pad.top);
+  const clipId = "clip-design-space";
 
   svg.innerHTML = `
     <rect x="0" y="0" width="${width}" height="${height}" class="chart-bg"></rect>
-    ${space.points
-      .map((point) => {
-        const fill = designSpaceColor(point.status, designSpaceMetricValue(point) / metricMax);
-        return `
-          <rect
-            x="${x(point.wingAreaM2)}"
-            y="${y(point.aspectRatio)}"
-            width="${Math.max(2, cellW - 2)}"
-            height="${Math.max(2, cellH - 2)}"
-            class="heat-cell"
-            fill="${fill}"
-          >
-            <title>${escapeHtml(
-              `S=${formatNumber(point.wingAreaM2, 2)} m2, AR=${formatNumber(point.aspectRatio, 1)}, R=${formatNumber(
-                point.groundRangeM / 1000,
-                1
-              )} km, ${formatCurrency(point.totalCostEur ?? 0)}, ${point.dominantIssue}`
-            )}</title>
-          </rect>
-        `;
-      })
-      .join("")}
-    ${
-      selectedGlider
-        ? `<circle cx="${x(selectedGlider.design.wingAreaM2) + cellW / 2}" cy="${y(
-            selectedGlider.design.aspectRatio
-          ) + cellH / 2}" r="7" class="design-current"></circle>`
-        : ""
-    }
+    <defs>${clipRect(clipId, width, height, pad)}</defs>
+    ${chartGridTicks(
+      xDomain,
+      yDomain,
+      x,
+      y,
+      width,
+      height,
+      pad,
+      (value) => formatNumber(value, value >= 10 ? 1 : 2),
+      (value) => formatNumber(value, 1)
+    )}
+    <g clip-path="url(#${clipId})">
+      ${space.points
+        .map((point) => {
+          const x0 = x(point.wingAreaM2 - areaStep / 2);
+          const x1 = x(point.wingAreaM2 + areaStep / 2);
+          const y0 = y(point.aspectRatio + arStep / 2);
+          const y1 = y(point.aspectRatio - arStep / 2);
+          const ratio =
+            metricDomain[1] - metricDomain[0] <= 1e-9
+              ? 0.75
+              : (designSpaceMetricValue(point) - metricDomain[0]) / (metricDomain[1] - metricDomain[0]);
+          const fill = designSpaceColor(point.status, ratio);
+          return `
+            <rect
+              x="${Math.min(x0, x1) + 1}"
+              y="${Math.min(y0, y1) + 1}"
+              width="${Math.max(2, Math.abs(x1 - x0) - 2)}"
+              height="${Math.max(2, Math.abs(y1 - y0) - 2)}"
+              class="heat-cell"
+              fill="${fill}"
+            >
+              <title>${escapeHtml(
+                `S=${formatNumber(point.wingAreaM2, 2)} m2, AR=${formatNumber(point.aspectRatio, 1)}, R=${formatNumber(
+                  point.groundRangeM / 1000,
+                  1
+                )} km, Zeit=${formatNumber(point.flightTimeSeconds / 60, 1)} min, ${formatCurrency(
+                  point.totalCostEur ?? point.gliderCostEur ?? 0
+                )}, ${point.dominantIssue}`
+              )}</title>
+            </rect>
+          `;
+        })
+        .join("")}
+      ${
+        selectedGlider
+          ? `<circle cx="${x(selectedGlider.design.wingAreaM2)}" cy="${y(
+              selectedGlider.design.aspectRatio
+            )}" r="7" class="design-current"></circle>`
+          : ""
+      }
+    </g>
     <line x1="${pad.left}" y1="${height - pad.bottom}" x2="${width - pad.right}" y2="${height - pad.bottom}" class="axis"></line>
     <line x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${height - pad.bottom}" class="axis"></line>
     ${axisLabel(width / 2 - 52, height - 14, "Fluegelflaeche S [m2]")}
     ${axisLabel(18, pad.top + 12, "Streckung AR")}
-    ${axisLabel(width - 220, pad.top + 14, "gruen/gelb/rot = Feasibility")}
+    ${axisLabel(width - 280, pad.top + 14, `Farbe: ${designSpaceMetricLabel(mission.gliderHeatmapMetric)}`)}
   `;
 }
 
@@ -938,35 +1209,75 @@ function renderGliderProfile(glider: GliderDesignResult | null | undefined): voi
   const height = 320;
   const pad = { top: 24, right: 70, bottom: 42, left: 62 };
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const metric = profileMetricDefinition(gliderProfileMetric);
+  const autoX = expandedDomain(points.map((point) => point.altitudeM));
+  const autoY =
+    gliderProfileMetric === "normalized"
+      ? ([0, 1] as [number, number])
+      : expandedDomain(points.map((point) => metric.value(point)));
+  renderGliderProfileControls(metric);
 
   if (!glider || points.length === 0) {
     svg.innerHTML = `<text x="${width / 2}" y="${height / 2}" text-anchor="middle">Keine Glider-Profildaten</text>`;
     return;
   }
 
-  const maxAltitude = Math.max(...points.map((point) => point.altitudeM), 1);
-  const maxTas = Math.max(...points.map((point) => point.trueAirspeedMps), 1);
-  const maxMach = Math.max(...points.map((point) => point.mach), 1);
-  const maxRe = Math.max(...points.map((point) => point.reynolds), 1);
-  const x = (altitudeM: number) =>
-    pad.left + (altitudeM / maxAltitude) * (width - pad.left - pad.right);
-  const y = (value: number, max: number) =>
-    height - pad.bottom - (value / max) * (height - pad.top - pad.bottom);
-  const polyline = (value: (point: (typeof points)[number]) => number, max: number) =>
-    points.map((point) => `${x(point.altitudeM)},${y(value(point), max)}`).join(" ");
+  const xDomain = resolveAxisDomain("gliderProfile", "x", autoX);
+  const yDomain = resolveAxisDomain("gliderProfile", "y", autoY);
+  const x = (altitudeM: number) => scaleLinear(altitudeM, xDomain, pad.left, width - pad.right);
+  const y = (value: number) => scaleLinear(value, yDomain, height - pad.bottom, pad.top);
+  const clipId = "clip-glider-profile";
+  const series =
+    gliderProfileMetric === "normalized" ? normalizedProfileSeries(points) : [singleProfileSeries(points, metric)];
 
   svg.innerHTML = `
     <rect x="0" y="0" width="${width}" height="${height}" class="chart-bg"></rect>
-    <polyline points="${polyline((point) => point.trueAirspeedMps, maxTas)}" class="trajectory-line glide-line"></polyline>
-    <polyline points="${polyline((point) => point.mach, maxMach)}" class="profile-line profile-mach"></polyline>
-    <polyline points="${polyline((point) => Math.log10(Math.max(1, point.reynolds)), Math.log10(maxRe))}" class="profile-line profile-re"></polyline>
+    <defs>${clipRect(clipId, width, height, pad)}</defs>
+    ${chartGridTicks(
+      xDomain,
+      yDomain,
+      x,
+      y,
+      width,
+      height,
+      pad,
+      (value) => formatNumber(value, 0),
+      metric.format
+    )}
+    <g clip-path="url(#${clipId})">
+      ${series
+        .map(
+          (item) => `
+            <polyline points="${item.points.map((point) => `${x(point.altitudeM)},${y(point.value)}`).join(" ")}" class="${item.className}"></polyline>
+          `
+        )
+        .join("")}
+      ${sampledPoints(points)
+        .map((point) => {
+          const value = gliderProfileMetric === "normalized" ? point.trueAirspeedMps / maxMetric(points, (item) => item.trueAirspeedMps) : metric.value(point);
+          return `
+            <circle cx="${x(point.altitudeM)}" cy="${y(value)}" r="3.4" class="plot-point" >
+              <title>${escapeHtml(
+                `h=${formatNumber(point.altitudeM, 0)} m, TAS=${formatNumber(point.trueAirspeedMps, 0)} m/s, M=${formatNumber(
+                  point.mach,
+                  2
+                )}, Re=${formatNumber(point.reynolds, 0)}, q=${formatNumber(point.dynamicPressurePa, 0)} Pa, E=${formatNumber(
+                  point.glideRatio,
+                  1
+                )}`
+              )}</title>
+            </circle>
+          `;
+        })
+        .join("")}
+    </g>
     <line x1="${pad.left}" y1="${height - pad.bottom}" x2="${width - pad.right}" y2="${height - pad.bottom}" class="axis"></line>
     <line x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${height - pad.bottom}" class="axis"></line>
     ${axisLabel(width / 2 - 40, height - 14, "Hoehe [m]")}
-    ${axisLabel(18, pad.top + 12, "normierte Werte")}
-    ${axisLabel(width - 62, pad.top + 18, "TAS")}
-    ${axisLabel(width - 62, pad.top + 38, "Mach")}
-    ${axisLabel(width - 62, pad.top + 58, "log Re")}
+    ${axisLabel(18, pad.top + 12, metric.axisLabel)}
+    ${series
+      .map((item, index) => axisLabel(width - 92, pad.top + 18 + index * 18, item.label))
+      .join("")}
   `;
 }
 
@@ -1396,6 +1707,12 @@ function renderSourceExplorer(): void {
     ${sourcePlotSelect("y", "Y-Achse", sourcePlotState.y, sourceMetricOptions())}
     ${sourcePlotSelect("size", "Punktgroesse", sourcePlotState.size, sourceMetricOptions())}
     ${sourcePlotSelect("color", "Punktfarbe", sourcePlotState.color, sourceColorOptions())}
+    ${plotAxisControlsHtml(
+      "sourceScatter",
+      `${sourceMetricByKey(sourcePlotState.x).label} [${sourceMetricByKey(sourcePlotState.x).unit}]`,
+      `${sourceMetricByKey(sourcePlotState.y).label} [${sourceMetricByKey(sourcePlotState.y).unit}]`,
+      "Quelleplot-Achsen"
+    )}
   `;
 
   controls.querySelectorAll<HTMLSelectElement>("[data-source-plot]").forEach((select) => {
@@ -1405,6 +1722,12 @@ function renderSourceExplorer(): void {
         ...sourcePlotState,
         [field]: select.value
       } as SourcePlotState;
+      if (field === "x" || field === "y") {
+        plotAxisState = {
+          ...plotAxisState,
+          sourceScatter: emptyAxisState()
+        };
+      }
       renderSourceExplorer();
     });
   });
@@ -1429,7 +1752,10 @@ function renderSourceScatter(svg: SVGSVGElement, legend: HTMLDivElement): void {
       size: sizeMetric.value(balloon),
       cost: balloon.baseCostEur
     }))
-    .filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.size));
+    .filter(
+      (point): point is { balloon: BalloonModel; x: number; y: number; size: number; cost: number } =>
+        isFiniteNumber(point.x) && isFiniteNumber(point.y) && isFiniteNumber(point.size)
+    );
 
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
 
@@ -1439,8 +1765,8 @@ function renderSourceScatter(svg: SVGSVGElement, legend: HTMLDivElement): void {
     return;
   }
 
-  const xDomain = expandedDomain(points.map((point) => point.x));
-  const yDomain = expandedDomain(points.map((point) => point.y));
+  const xDomain = resolveAxisDomain("sourceScatter", "x", expandedDomain(points.map((point) => point.x)));
+  const yDomain = resolveAxisDomain("sourceScatter", "y", expandedDomain(points.map((point) => point.y)));
   const sizeDomain = expandedDomain(points.map((point) => point.size));
   const x = (value: number) =>
     pad.left + ((value - xDomain[0]) / (xDomain[1] - xDomain[0])) * (width - pad.left - pad.right);
@@ -1497,6 +1823,7 @@ function renderSourceModelTable(container: HTMLDivElement): void {
           <th>Masse</th>
           <th>Kosten</th>
           <th>Berst</th>
+          <th>Platzhoehe</th>
           <th>ISO-Min.</th>
           <th>Kostenmethode</th>
         </tr>
@@ -1512,6 +1839,7 @@ function renderSourceModelTable(container: HTMLDivElement): void {
                 <td>${formatNumber(balloon.baseMassKg, 2)} kg</td>
                 <td>${formatCurrency(balloon.baseCostEur)}</td>
                 <td>${formatNumber(balloon.baseBurstDiameterM, 2)} m</td>
+                <td>${escapeHtml(formatSourceBurstAltitude(balloon))}</td>
                 <td>${
                   balloon.isoBurstDiameterMinM === undefined
                     ? "-"
@@ -1616,11 +1944,15 @@ function buildSourceColorScale(
 ): { label: string; colorFor: (balloon: BalloonModel) => string; legendHtml: string } {
   if (isSourceMetricKey(mode)) {
     const metric = sourceMetricByKey(mode);
-    const domain = expandedDomain(balloons.map((balloon) => metric.value(balloon)).filter(Number.isFinite));
+    const values = balloons.map((balloon) => metric.value(balloon)).filter(isFiniteNumber);
+    const domain = expandedDomain(values.length > 0 ? values : [0, 1]);
 
     return {
       label: metric.label,
-      colorFor: (balloon) => interpolateColor((metric.value(balloon) - domain[0]) / (domain[1] - domain[0])),
+      colorFor: (balloon) => {
+        const value = metric.value(balloon);
+        return isFiniteNumber(value) ? interpolateColor((value - domain[0]) / (domain[1] - domain[0])) : "#667085";
+      },
       legendHtml: `
         <div class="numeric-legend">
           <span style="background: ${interpolateColor(0)}"></span>
@@ -1673,7 +2005,8 @@ function sourceCategoryValue(balloon: BalloonModel, mode: SourceColorMode): stri
   if (mode === "isoType") {
     return balloon.isoType ?? "nicht gesetzt";
   }
-  return String(sourceMetricByKey(mode).value(balloon));
+  const value = sourceMetricByKey(mode).value(balloon);
+  return value === null ? "nicht berechenbar" : String(value);
 }
 
 function sourceConfidenceLabel(confidence: BalloonModel["confidence"]): string {
@@ -1694,15 +2027,55 @@ function sourceTooltip(balloon: BalloonModel): string {
     balloon.isoBurstDiameterMinM === undefined
       ? "-"
       : `${formatNumber(balloon.baseBurstDiameterM - balloon.isoBurstDiameterMinM, 2)} m`;
+  const burstAltitude = formatSourceBurstAltitude(balloon);
 
   return [
     balloon.name,
     `Masse: ${formatNumber(balloon.baseMassKg, 2)} kg`,
     `Kosten: ${formatCurrency(balloon.baseCostEur)}`,
     `Berst: ${formatNumber(balloon.baseBurstDiameterM, 2)} m`,
+    `Platzhoehe: ${burstAltitude}`,
     `ISO-Marge: ${isoMargin}`,
     `Quelle: ${balloon.sourceLabel ?? "-"}`
   ].join("\n");
+}
+
+function sourceBurstAltitudeInfo(balloon: BalloonModel): { value: number | null; kind: "source" | "model" | "none" } {
+  if (isFiniteNumber(balloon.averageBurstAltitudeM) && balloon.averageBurstAltitudeM > 0) {
+    return {
+      value: balloon.averageBurstAltitudeM,
+      kind: "source"
+    };
+  }
+
+  const atmosphere = sourcePlotAtmosphere();
+  const value = estimateBurstAltitudeFromLaunchVolume(
+    atmosphere,
+    balloon.nominalLaunchVolumeM3,
+    balloon.baseBurstDiameterM
+  );
+
+  return {
+    value,
+    kind: value === null ? "none" : "model"
+  };
+}
+
+function formatSourceBurstAltitude(balloon: BalloonModel): string {
+  const info = sourceBurstAltitudeInfo(balloon);
+  if (info.value === null) {
+    return "-";
+  }
+
+  return `${formatNumber(info.value, 0)} m (${info.kind === "source" ? "Quelle" : "Modell"})`;
+}
+
+function sourcePlotAtmosphere(): AtmosphereModel {
+  const atmosphere = catalog.atmospheres.find((item) => item.id === mission.atmosphereId) ?? catalog.atmospheres[0];
+  if (!atmosphere) {
+    throw new Error("Mindestens ein Atmosphaerenmodell ist erforderlich.");
+  }
+  return atmosphere;
 }
 
 function sourceGridTicks(
@@ -1926,6 +2299,10 @@ function expandedDomain(values: number[]): [number, number] {
   }
   const pad = (max - min) * 0.08;
   return [min - pad, max + pad];
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
 }
 
 function formatMetricValue(metric: SourcePlotMetric, value: number): string {
@@ -2298,6 +2675,18 @@ function resolveSelectedModels(best: OptimizationCandidate): SelectedModels | nu
   };
 }
 
+function missionGroup(title: string, detail: string, content: string): string {
+  return `
+    <fieldset class="mission-group">
+      <legend>
+        <strong>${escapeHtml(title)}</strong>
+        <span>${escapeHtml(detail)}</span>
+      </legend>
+      <div class="control-grid">${content}</div>
+    </fieldset>
+  `;
+}
+
 function numberField(
   id: keyof MissionParameters,
   label: string,
@@ -2460,66 +2849,270 @@ function validateCatalog(value: ModelCatalog): void {
   }
 }
 
+function emptyAxisState(): AxisState {
+  return {
+    xMin: null,
+    xMax: null,
+    yMin: null,
+    yMax: null
+  };
+}
+
+function parseAxisInput(value: string): number | null {
+  const trimmed = value.trim();
+  if (trimmed === "") {
+    return null;
+  }
+  const parsed = Number(trimmed.replace(",", "."));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function renderPlotAxisControls(
+  selector: string,
+  plotId: PlotId,
+  xLabel: string,
+  yLabel: string,
+  xUnit: string,
+  yUnit: string
+): void {
+  const container = document.querySelector<HTMLDivElement>(selector);
+  if (!container) {
+    return;
+  }
+  container.innerHTML = plotAxisControlsHtml(plotId, `${xLabel} [${xUnit}]`, `${yLabel} [${yUnit}]`, "Achsen");
+}
+
+function renderGliderProfileControls(metric: GliderProfileMetricDefinition): void {
+  const container = document.querySelector<HTMLDivElement>("#glider-profile-plot-controls");
+  if (!container) {
+    return;
+  }
+
+  container.innerHTML = `
+    <label class="field plot-metric-field">
+      <span>Messwert</span>
+      <select data-profile-metric>
+        ${GLIDER_PROFILE_METRICS.map(
+          (option) =>
+            `<option value="${option.key}" ${option.key === gliderProfileMetric ? "selected" : ""}>${escapeHtml(
+              option.label
+            )}</option>`
+        ).join("")}
+      </select>
+      <small>-</small>
+    </label>
+    ${plotAxisControlsHtml("gliderProfile", "Hoehe [m]", metric.axisLabel, "Achsen")}
+  `;
+}
+
+function plotAxisControlsHtml(plotId: PlotId, xLabel: string, yLabel: string, title: string): string {
+  const state = plotAxisState[plotId];
+  return `
+    <div class="axis-control-card">
+      <div class="axis-control-head">
+        <strong>${escapeHtml(title)}</strong>
+        <button type="button" class="secondary compact-button" data-axis-reset="${plotId}">Auto</button>
+      </div>
+      <div class="axis-control-grid">
+        ${axisInput(plotId, "xMin", `${xLabel} min`, state.xMin)}
+        ${axisInput(plotId, "xMax", `${xLabel} max`, state.xMax)}
+        ${axisInput(plotId, "yMin", `${yLabel} min`, state.yMin)}
+        ${axisInput(plotId, "yMax", `${yLabel} max`, state.yMax)}
+      </div>
+    </div>
+  `;
+}
+
+function axisInput(plotId: PlotId, field: AxisField, label: string, value: number | null): string {
+  return `
+    <label class="field axis-field">
+      <span>${escapeHtml(label)}</span>
+      <input
+        data-plot-id="${plotId}"
+        data-axis-field="${field}"
+        type="number"
+        step="any"
+        value="${value === null ? "" : String(value)}"
+        placeholder="auto"
+      />
+    </label>
+  `;
+}
+
+function resolveAxisDomain(plotId: PlotId, axis: AxisName, autoDomain: [number, number]): [number, number] {
+  const state = plotAxisState[plotId];
+  const min = axis === "x" ? state.xMin : state.yMin;
+  const max = axis === "x" ? state.xMax : state.yMax;
+  return normalizeDomain([min ?? autoDomain[0], max ?? autoDomain[1]]);
+}
+
+function normalizeDomain(domain: [number, number]): [number, number] {
+  let [min, max] = domain;
+  if (!Number.isFinite(min) || !Number.isFinite(max)) {
+    return [0, 1];
+  }
+  if (min > max) {
+    [min, max] = [max, min];
+  }
+  if (Math.abs(max - min) < 1e-9) {
+    const pad = Math.max(1, Math.abs(min) * 0.1);
+    return [min - pad, max + pad];
+  }
+  return [min, max];
+}
+
+function scaleLinear(value: number, domain: [number, number], rangeMin: number, rangeMax: number): number {
+  return rangeMin + ((value - domain[0]) / (domain[1] - domain[0])) * (rangeMax - rangeMin);
+}
+
+function chartGridTicks(
+  xDomain: [number, number],
+  yDomain: [number, number],
+  x: (value: number) => number,
+  y: (value: number) => number,
+  width: number,
+  height: number,
+  pad: { top: number; right: number; bottom: number; left: number },
+  xFormat: (value: number) => string,
+  yFormat: (value: number) => string
+): string {
+  const xTicks = axisTicks(xDomain);
+  const yTicks = axisTicks(yDomain);
+
+  return `
+    ${xTicks
+      .map(
+        (tick) => `
+          <line x1="${x(tick)}" y1="${pad.top}" x2="${x(tick)}" y2="${height - pad.bottom}" class="grid-line"></line>
+          <text x="${x(tick)}" y="${height - pad.bottom + 22}" class="tick">${escapeHtml(xFormat(tick))}</text>
+        `
+      )
+      .join("")}
+    ${yTicks
+      .map(
+        (tick) => `
+          <line x1="${pad.left}" y1="${y(tick)}" x2="${width - pad.right}" y2="${y(tick)}" class="grid-line"></line>
+          <text x="${pad.left - 10}" y="${y(tick) + 4}" text-anchor="end" class="tick">${escapeHtml(
+            yFormat(tick)
+          )}</text>
+        `
+      )
+      .join("")}
+  `;
+}
+
+function axisTicks(domain: [number, number]): number[] {
+  return [0, 0.25, 0.5, 0.75, 1].map((ratio) => domain[0] + (domain[1] - domain[0]) * ratio);
+}
+
+function clipRect(
+  id: string,
+  width: number,
+  height: number,
+  pad: { top: number; right: number; bottom: number; left: number }
+): string {
+  return `
+    <clipPath id="${id}">
+      <rect x="${pad.left}" y="${pad.top}" width="${width - pad.left - pad.right}" height="${
+        height - pad.top - pad.bottom
+      }"></rect>
+    </clipPath>
+  `;
+}
+
+function isInsideDomain(value: number, domain: [number, number]): boolean {
+  return value >= domain[0] && value <= domain[1];
+}
+
+function sampledPoints<T>(points: T[], maxPoints = 18): T[] {
+  if (points.length <= maxPoints) {
+    return points;
+  }
+  const indexes = new Set<number>();
+  const step = Math.max(1, Math.floor(points.length / (maxPoints - 1)));
+  for (let index = 0; index < points.length; index += step) {
+    indexes.add(index);
+  }
+  indexes.add(points.length - 1);
+  return Array.from(indexes)
+    .sort((a, b) => a - b)
+    .map((index) => points[index]);
+}
+
+function gridStep(values: number[], visibleDomain: [number, number]): number {
+  const unique = Array.from(new Set(values.filter(Number.isFinite))).sort((a, b) => a - b);
+  if (unique.length < 2) {
+    return Math.max(1e-6, (visibleDomain[1] - visibleDomain[0]) / 10);
+  }
+  const deltas = unique.slice(1).map((value, index) => value - unique[index]).filter((value) => value > 1e-9);
+  return deltas.length > 0 ? deltas[Math.floor(deltas.length / 2)] : Math.max(1e-6, (visibleDomain[1] - visibleDomain[0]) / 10);
+}
+
+function profileMetricDefinition(key: GliderProfileMetric): GliderProfileMetricDefinition {
+  return GLIDER_PROFILE_METRICS.find((metric) => metric.key === key) ?? GLIDER_PROFILE_METRICS[0];
+}
+
+function normalizedProfileSeries(points: GliderDesignResult["trajectory"]): ProfileSeries[] {
+  const tasMax = maxMetric(points, (point) => point.trueAirspeedMps);
+  const machMax = maxMetric(points, (point) => point.mach);
+  const reLogMax = maxMetric(points, (point) => Math.log10(Math.max(1, point.reynolds)));
+  const qMax = maxMetric(points, (point) => point.dynamicPressurePa);
+  const ratioMax = maxMetric(points, (point) => point.glideRatio);
+
+  return [
+    profileSeries("TAS", "profile-line profile-tas", points, (point) => point.trueAirspeedMps / tasMax),
+    profileSeries("Mach", "profile-line profile-mach", points, (point) => point.mach / machMax),
+    profileSeries("log Re", "profile-line profile-re", points, (point) => Math.log10(Math.max(1, point.reynolds)) / reLogMax),
+    profileSeries("q", "profile-line profile-q", points, (point) => point.dynamicPressurePa / qMax),
+    profileSeries("E", "profile-line profile-e", points, (point) => point.glideRatio / ratioMax)
+  ];
+}
+
+function singleProfileSeries(
+  points: GliderDesignResult["trajectory"],
+  metric: GliderProfileMetricDefinition
+): ProfileSeries {
+  return profileSeries(metric.label, profileMetricClass(metric.key), points, metric.value);
+}
+
+function profileSeries(
+  label: string,
+  className: string,
+  points: GliderDesignResult["trajectory"],
+  value: (point: GliderDesignResult["trajectory"][number]) => number
+): ProfileSeries {
+  return {
+    label,
+    className,
+    points: points.map((point) => ({
+      altitudeM: point.altitudeM,
+      value: value(point)
+    }))
+  };
+}
+
+function profileMetricClass(key: GliderProfileMetric): string {
+  if (key === "mach") {
+    return "profile-line profile-mach";
+  }
+  if (key === "logRe") {
+    return "profile-line profile-re";
+  }
+  if (key === "dynamicPressure") {
+    return "profile-line profile-q";
+  }
+  if (key === "glideRatio") {
+    return "profile-line profile-e";
+  }
+  return "profile-line profile-tas";
+}
+
+function maxMetric<T>(items: T[], value: (item: T) => number): number {
+  return Math.max(1e-9, ...items.map(value).filter(Number.isFinite));
+}
+
 function axisLabel(x: number, y: number, text: string): string {
   return `<text x="${x}" y="${y}" class="axis-label">${text}</text>`;
-}
-
-function tickLabels(
-  maxTimeSeconds: number,
-  maxAltitudeM: number,
-  x: (seconds: number) => number,
-  y: (altitude: number) => number,
-  height: number,
-  pad: { bottom: number; left: number }
-): string {
-  const timeTicks = [0, 0.25, 0.5, 0.75, 1]
-    .map((ratio) => {
-      const seconds = maxTimeSeconds * ratio;
-      return `<text x="${x(seconds)}" y="${height - pad.bottom + 22}" class="tick">${formatNumber(
-        seconds / 60,
-        0
-      )}</text>`;
-    })
-    .join("");
-  const altitudeTicks = [0, 0.25, 0.5, 0.75, 1]
-    .map((ratio) => {
-      const altitude = maxAltitudeM * ratio;
-      return `<text x="${pad.left - 10}" y="${y(altitude) + 4}" text-anchor="end" class="tick">${formatNumber(
-        altitude,
-        0
-      )}</text>`;
-    })
-    .join("");
-  return `${timeTicks}${altitudeTicks}`;
-}
-
-function glideTickLabels(
-  maxRangeM: number,
-  maxAltitudeM: number,
-  x: (rangeM: number) => number,
-  y: (altitudeM: number) => number,
-  height: number,
-  pad: { bottom: number; left: number }
-): string {
-  const rangeTicks = [0, 0.25, 0.5, 0.75, 1]
-    .map((ratio) => {
-      const rangeM = maxRangeM * ratio;
-      return `<text x="${x(rangeM)}" y="${height - pad.bottom + 22}" class="tick">${formatNumber(
-        rangeM / 1000,
-        0
-      )}</text>`;
-    })
-    .join("");
-  const altitudeTicks = [0, 0.25, 0.5, 0.75, 1]
-    .map((ratio) => {
-      const altitudeM = maxAltitudeM * ratio;
-      return `<text x="${pad.left - 10}" y="${y(altitudeM) + 4}" text-anchor="end" class="tick">${formatNumber(
-        altitudeM,
-        0
-      )}</text>`;
-    })
-    .join("");
-  return `${rangeTicks}${altitudeTicks}`;
 }
 
 function designSpaceColor(status: "green" | "yellow" | "red", rangeRatio: number): string {
@@ -2553,6 +3146,28 @@ function designSpaceMetricValue(point: DesignSpacePoint): number {
     return point.groundRangeM / 1000;
   }
   return point.status === "green" ? 1 : point.status === "yellow" ? 0.7 : 0.2;
+}
+
+function designSpaceMetricLabel(metric: MissionParameters["gliderHeatmapMetric"]): string {
+  if (metric === "totalCost") {
+    return "Gesamtkosten";
+  }
+  if (metric === "gliderCost") {
+    return "Gliderkosten";
+  }
+  if (metric === "range") {
+    return "Reichweite";
+  }
+  if (metric === "time") {
+    return "Zeit";
+  }
+  if (metric === "mach") {
+    return "Mach max";
+  }
+  if (metric === "reynolds") {
+    return "Re min";
+  }
+  return "Feasibility";
 }
 
 function buildClassName(id: string): string {

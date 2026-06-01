@@ -1,5 +1,6 @@
 import type { BalloonModel, BuildClassModel, MissionParameters, ModelCatalog } from "../domain/types";
 import { BALLOON_GASES_V1, BALLOON_GAS_SOURCES } from "./balloonGases";
+import { BALLOON_PRICE_FIT_ID, BALLOON_PRICE_FIT_M8, estimateBalloonPriceEur } from "./balloonPricing";
 
 const ISO_STANDARD = "ISO 17717:2024";
 const PRICE_BASIS_DATE = "2026-06-01";
@@ -24,7 +25,6 @@ interface StratoflightsBalloonInput {
 interface IsoReferenceBalloonInput {
   id: string;
   sizeG: number;
-  estimatedCostEur: number;
   burstDiameterM: number;
   nominalLaunchDiameterM: number;
   isoInflatableInspectionDiameterMinM: number;
@@ -107,7 +107,6 @@ const isoReferenceBalloons = [
   createIsoReferenceBalloon({
     id: "iso-t2-50",
     sizeG: 50,
-    estimatedCostEur: 8.6,
     burstDiameterM: 1.4,
     nominalLaunchDiameterM: 0.63,
     isoInflatableInspectionDiameterMinM: 1.0
@@ -115,7 +114,6 @@ const isoReferenceBalloons = [
   createIsoReferenceBalloon({
     id: "iso-t2-70",
     sizeG: 70,
-    estimatedCostEur: 9,
     burstDiameterM: 1.6,
     nominalLaunchDiameterM: 0.72,
     isoInflatableInspectionDiameterMinM: 1.15
@@ -123,7 +121,6 @@ const isoReferenceBalloons = [
   createIsoReferenceBalloon({
     id: "iso-t2-100",
     sizeG: 100,
-    estimatedCostEur: 11,
     burstDiameterM: 1.8,
     nominalLaunchDiameterM: 0.87,
     isoInflatableInspectionDiameterMinM: 1.3
@@ -131,7 +128,6 @@ const isoReferenceBalloons = [
   createIsoReferenceBalloon({
     id: "iso-t2-300",
     sizeG: 300,
-    estimatedCostEur: 30,
     burstDiameterM: 4.3,
     nominalLaunchDiameterM: 1.23,
     isoInflatableInspectionDiameterMinM: 2.9
@@ -139,7 +135,6 @@ const isoReferenceBalloons = [
   createIsoReferenceBalloon({
     id: "iso-t2-350",
     sizeG: 350,
-    estimatedCostEur: 35,
     burstDiameterM: 4.8,
     nominalLaunchDiameterM: 1.25,
     isoInflatableInspectionDiameterMinM: 3.2
@@ -147,7 +142,6 @@ const isoReferenceBalloons = [
   createIsoReferenceBalloon({
     id: "iso-t2-400",
     sizeG: 400,
-    estimatedCostEur: 44,
     burstDiameterM: 5.2,
     nominalLaunchDiameterM: 1.3,
     isoInflatableInspectionDiameterMinM: 3.5
@@ -155,7 +149,6 @@ const isoReferenceBalloons = [
   createIsoReferenceBalloon({
     id: "iso-t2-500",
     sizeG: 500,
-    estimatedCostEur: 55,
     burstDiameterM: 5.7,
     nominalLaunchDiameterM: 1.36,
     isoInflatableInspectionDiameterMinM: 3.8
@@ -163,7 +156,6 @@ const isoReferenceBalloons = [
   createIsoReferenceBalloon({
     id: "iso-t2-600",
     sizeG: 600,
-    estimatedCostEur: 67,
     burstDiameterM: 6.8,
     nominalLaunchDiameterM: 1.42,
     isoInflatableInspectionDiameterMinM: 4.2
@@ -171,7 +163,6 @@ const isoReferenceBalloons = [
   createIsoReferenceBalloon({
     id: "iso-t2-700",
     sizeG: 700,
-    estimatedCostEur: 78,
     burstDiameterM: 6.9,
     nominalLaunchDiameterM: 1.46,
     isoInflatableInspectionDiameterMinM: 4.4
@@ -179,7 +170,6 @@ const isoReferenceBalloons = [
   createIsoReferenceBalloon({
     id: "iso-t2-1000",
     sizeG: 1000,
-    estimatedCostEur: 113,
     burstDiameterM: 8.2,
     nominalLaunchDiameterM: 1.65,
     isoInflatableInspectionDiameterMinM: 5.3
@@ -187,7 +177,6 @@ const isoReferenceBalloons = [
   createIsoReferenceBalloon({
     id: "iso-t2-1200",
     sizeG: 1200,
-    estimatedCostEur: 136,
     burstDiameterM: 8.9,
     nominalLaunchDiameterM: 1.79,
     isoInflatableInspectionDiameterMinM: 5.8
@@ -195,7 +184,6 @@ const isoReferenceBalloons = [
   createIsoReferenceBalloon({
     id: "iso-t2-1500",
     sizeG: 1500,
-    estimatedCostEur: 171,
     burstDiameterM: 10.0,
     nominalLaunchDiameterM: 1.85,
     isoInflatableInspectionDiameterMinM: 6.3
@@ -268,7 +256,7 @@ export const defaultCatalog: ModelCatalog = {
     priceBasisDate: PRICE_BASIS_DATE,
     usdToEurRate: USD_TO_EUR,
     notes:
-      "Ballonpreise sind Einzelpreise ohne Versand. USD-Preise wurden mit dem Tageskurs 1 USD = 0,860995 EUR vom 2026-06-01 umgerechnet. ISO 17717:2024 enthaelt keine Kosten; ISO-Referenzpreise sind deshalb ein Marktfit aus den gelisteten Shopquellen. Gaspreise nutzen oeffentliche Preisstichproben, lineare Fits und markierte Engineering Estimates fuer He/H2-Mischungen.",
+      "Ballonpreise sind Einzelpreise ohne Versand. USD-Preise wurden mit dem Tageskurs 1 USD = 0,860995 EUR vom 2026-06-01 umgerechnet. ISO 17717:2024 enthaelt keine Kosten; ISO-Referenzpreise nutzen den versionierten M8-Marktfit aus den gelisteten Shopquellen. Gaspreise nutzen oeffentliche Preisstichproben, lineare Fits und markierte Engineering Estimates fuer He/H2-Mischungen.",
     sources: [
       {
         id: "iso-17717-local",
@@ -325,6 +313,15 @@ export const defaultCatalog: ModelCatalog = {
         url: "https://www.x-rates.com/calculator/?amount=1&from=USD&to=EUR",
         accessed: PRICE_BASIS_DATE,
         notes: "Wechselkurs fuer USD-Preisumrechnung."
+      },
+      {
+        id: "balloon-price-fit-m8",
+        label: "M8 Ballonpreis-Marktfit",
+        url: "src/data/balloonPricing.ts",
+        accessed: PRICE_BASIS_DATE,
+        notes: `P_EUR = ${BALLOON_PRICE_FIT_M8.floorEur.toFixed(2)} + A_market * m_kg^${BALLOON_PRICE_FIT_M8.exponent}; mittlerer absoluter Fehler ca. ${BALLOON_PRICE_FIT_M8.meanAbsoluteErrorPercent.toFixed(
+          1
+        )} %.`
       },
       ...BALLOON_GAS_SOURCES
     ]
@@ -481,12 +478,18 @@ export const defaultMission: MissionParameters = {
 
 function createStratoflightsBalloon(input: StratoflightsBalloonInput): BalloonModel {
   const nominalLaunchDiameterM = sphereDiameterFromVolume(input.nominalLaunchVolumeM3);
+  const costModel = {
+    modelType: "fixed-offer" as const,
+    fixedCostEur: input.costEur,
+    sourceId: "stratoflights-shop"
+  };
 
   return {
     id: input.id,
     name: input.name,
     baseMassKg: input.sizeG / 1000,
     baseCostEur: input.costEur,
+    costModel,
     baseBurstDiameterM: input.burstDiameterM,
     minLaunchDiameterM: round2(nominalLaunchDiameterM * 0.72),
     maxLaunchDiameterM: launchMaxDiameter(nominalLaunchDiameterM, input.burstDiameterM),
@@ -512,11 +515,20 @@ function createStratoflightsBalloon(input: StratoflightsBalloonInput): BalloonMo
 }
 
 function createIsoReferenceBalloon(input: IsoReferenceBalloonInput): BalloonModel {
+  const baseMassKg = input.sizeG / 1000;
+  const costModel = {
+    modelType: "mass-fit" as const,
+    fitId: BALLOON_PRICE_FIT_ID,
+    marketKey: "balanced-us-market",
+    sourceId: "balloon-price-fit-m8"
+  };
+
   return {
     id: input.id,
     name: `ISO T2 ${input.sizeG}`,
-    baseMassKg: input.sizeG / 1000,
-    baseCostEur: input.estimatedCostEur,
+    baseMassKg,
+    baseCostEur: roundCurrency(estimateBalloonPriceEur(baseMassKg, "balanced-us-market")),
+    costModel,
     baseBurstDiameterM: input.burstDiameterM,
     minLaunchDiameterM: round2(input.nominalLaunchDiameterM * 0.72),
     maxLaunchDiameterM: launchMaxDiameter(input.nominalLaunchDiameterM, input.burstDiameterM),
@@ -526,9 +538,9 @@ function createIsoReferenceBalloon(input: IsoReferenceBalloonInput): BalloonMode
     sourceKind: "market-estimate",
     sourceUrl: "wiki/ISO-17717-2024-Meteorological-Balloons.md",
     sourceLabel: "ISO 17717:2024 Table 6/B.2",
-    costSourceLabel: "Stratoflights + HAS + Hwoyee + Rocketman",
+    costSourceLabel: "M8 Marktfit",
     costMethod:
-      "Geschaetzter EUR-Wert aus log-log Marktfit ueber recherchierte Einzelpreise; ISO enthaelt keine Kosten.",
+      "Geschaetzter EUR-Wert aus M8-Marktfit: Fixanteil plus massenabhaengiger balanced-us-market Faktor; ISO enthaelt keine Kosten.",
     confidence: "estimated",
     isoStandard: ISO_STANDARD,
     isoType: "type-2",
@@ -537,7 +549,7 @@ function createIsoReferenceBalloon(input: IsoReferenceBalloonInput): BalloonMode
     isoInflatableInspectionDiameterMinM: input.isoInflatableInspectionDiameterMinM,
     nominalLaunchVolumeM3: sphereVolumeFromDiameter(input.nominalLaunchDiameterM),
     sourceNotes:
-      "Kein Herstellerprodukt. Berst- und Pruefdurchmesser sind ISO-Mindestwerte; Startbereich ist aus InterMet-Preflight-Durchmessern und Interpolation abgeleitet."
+      "Kein Herstellerprodukt. Berst- und Pruefdurchmesser sind ISO-Mindestwerte; Startbereich ist aus InterMet-Preflight-Durchmessern und Interpolation abgeleitet; Kosten sind ein Marktfit."
   };
 }
 
@@ -554,5 +566,9 @@ function launchMaxDiameter(nominalLaunchDiameterM: number, burstDiameterM: numbe
 }
 
 function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function roundCurrency(value: number): number {
   return Math.round(value * 100) / 100;
 }

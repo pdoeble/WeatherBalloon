@@ -7,6 +7,7 @@ import {
   sampleAtmosphere
 } from "./atmosphere";
 import type {
+  AtmosphereModel,
   BalloonMaterialModel,
   BalloonModel,
   GasModel,
@@ -16,6 +17,7 @@ import type {
   SimulationResult,
   TrajectoryPoint
 } from "./types";
+import { resolveBalloonCostEur } from "../data/balloonPricing";
 
 export const INTEGRATION_STEPS = 220;
 
@@ -31,11 +33,14 @@ export function materializeBalloon(
   balloon: BalloonModel,
   material: BalloonMaterialModel
 ): MaterializedBalloon {
+  const massKg = balloon.baseMassKg * material.massMultiplier;
+  const costEur = resolveBalloonCostEur(massKg, balloon.baseCostEur, balloon.costModel) * material.costMultiplier;
+
   return {
     id: `${balloon.id}:${material.id}`,
     name: balloon.name,
-    massKg: balloon.baseMassKg * material.massMultiplier,
-    costEur: balloon.baseCostEur * material.costMultiplier,
+    massKg,
+    costEur,
     burstDiameterM: balloon.baseBurstDiameterM * material.burstDiameterMultiplier,
     minLaunchDiameterM: balloon.minLaunchDiameterM,
     maxLaunchDiameterM: balloon.maxLaunchDiameterM,
@@ -43,6 +48,54 @@ export function materializeBalloon(
     dragCoefficient: balloon.dragCoefficient,
     materialName: material.name
   };
+}
+
+export function estimateBurstAltitudeFromLaunchVolume(
+  atmosphere: AtmosphereModel,
+  launchVolumeM3: number | undefined,
+  burstDiameterM: number | undefined,
+  maxAltitudeM = 50_000
+): number | null {
+  if (
+    launchVolumeM3 === undefined ||
+    burstDiameterM === undefined ||
+    !Number.isFinite(launchVolumeM3) ||
+    !Number.isFinite(burstDiameterM) ||
+    !Number.isFinite(maxAltitudeM) ||
+    launchVolumeM3 <= 0 ||
+    burstDiameterM <= 0 ||
+    maxAltitudeM <= 0
+  ) {
+    return null;
+  }
+
+  const burstVolumeM3 = sphereVolumeFromDiameter(burstDiameterM);
+  if (launchVolumeM3 >= burstVolumeM3) {
+    return null;
+  }
+
+  const ground = sampleAtmosphere(atmosphere, 0);
+  const expandedVolumeAt = (altitudeM: number): number => {
+    const sample = sampleAtmosphere(atmosphere, altitudeM);
+    return launchVolumeM3 * (ground.pressurePa / sample.pressurePa) * (sample.temperatureK / ground.temperatureK);
+  };
+
+  if (expandedVolumeAt(maxAltitudeM) < burstVolumeM3) {
+    return null;
+  }
+
+  let lowM = 0;
+  let highM = maxAltitudeM;
+  for (let i = 0; i < 64; i += 1) {
+    const midM = (lowM + highM) / 2;
+    if (expandedVolumeAt(midM) >= burstVolumeM3) {
+      highM = midM;
+    } else {
+      lowM = midM;
+    }
+  }
+
+  return highM;
 }
 
 export function getMolarMassKgPerMol(components: GasModel["components"] = []): number {
