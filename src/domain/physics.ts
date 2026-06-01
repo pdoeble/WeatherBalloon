@@ -106,7 +106,9 @@ export function simulateFlight(input: SimulationInput): SimulationResult {
       elapsedSeconds,
       ascentRateMps,
       balloonDiameterM: diameterM,
-      netLiftKg
+      netLiftKg,
+      downrangeM: mission.tailwindMps * elapsedSeconds,
+      crossrangeM: mission.crosswindMps * elapsedSeconds
     });
 
     if (diameterM > balloon.burstDiameterM) {
@@ -125,6 +127,10 @@ export function simulateFlight(input: SimulationInput): SimulationResult {
   const averageAscentRateMps =
     elapsedSeconds > 0 ? mission.targetAltitudeM / elapsedSeconds : 0;
   const maxDurationSeconds = mission.maxDurationMin * 60;
+  const downrangeDriftM = mission.tailwindMps * elapsedSeconds;
+  const crossrangeDriftM = mission.crosswindMps * elapsedSeconds;
+  const horizontalDriftM = Math.hypot(downrangeDriftM, crossrangeDriftM);
+  const horizontalWindMps = Math.hypot(mission.tailwindMps, mission.crosswindMps);
 
   if (elapsedSeconds > maxDurationSeconds) {
     reasons.push("Zielhoehe wird nicht innerhalb der Missionszeit erreicht.");
@@ -150,6 +156,10 @@ export function simulateFlight(input: SimulationInput): SimulationResult {
     elapsedSeconds,
     maxBalloonDiameterM,
     burstMarginM: balloon.burstDiameterM - maxBalloonDiameterM,
+    downrangeDriftM,
+    crossrangeDriftM,
+    horizontalDriftM,
+    horizontalWindMps,
     gasCostEur,
     trajectory
   };

@@ -133,9 +133,10 @@ export const defaultMission: MissionParameters = {
   maxDurationMin: 120,
   riggingMassKg: 0.35,
   safetyMarginPct: 10,
+  tailwindMps: 0,
+  crosswindMps: 0,
   atmosphereId: "isa-sea-level",
   candidateGasIds: defaultCatalog.gases.map((gas) => gas.id),
   candidateMaterialIds: defaultCatalog.materials.map((material) => material.id),
   candidateBalloonIds: defaultCatalog.balloons.map((balloon) => balloon.id)
 };
-

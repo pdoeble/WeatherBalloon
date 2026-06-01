@@ -88,6 +88,8 @@ function renderShell(): void {
             50,
             1
           )}
+          ${numberField("tailwindMps", "Rueckenwind", mission.tailwindMps, "m/s", -50, 50, 0.1)}
+          ${numberField("crosswindMps", "Seitenwind", mission.crosswindMps, "m/s", -50, 50, 0.1)}
           <label class="field full">
             <span>Atmosphaere</span>
             <select id="atmosphere-select">
@@ -143,6 +145,8 @@ function renderShell(): void {
               <span><strong id="launch-rate">-</strong><small>Start-Aufstiegsrate</small></span>
               <span><strong id="burst-margin">-</strong><small>Berstreserve</small></span>
               <span><strong id="free-lift">-</strong><small>freier Auftrieb</small></span>
+              <span><strong id="horizontal-drift">-</strong><small>horizontale Drift</small></span>
+              <span><strong id="wind-vector">-</strong><small>Windbetrag</small></span>
             </div>
           </section>
 
@@ -220,6 +224,11 @@ function renderShell(): void {
                 "Zielfunktion",
                 "Kosten = Ballon + GasHandling + V0 * Gaspreis",
                 "Pro Kombination wird die kleinste machbare Fuellung gesucht."
+              )}
+              ${formulaCard(
+                "Winddrift",
+                "x = v_tail * t; y = v_cross * t; r = sqrt(x^2 + y^2)",
+                "Ruecken- und Seitenwind werden als konstante horizontale Driftkomponenten gerechnet."
               )}
             </div>
           </section>
@@ -414,6 +423,8 @@ function updateOutputs(): void {
   setText("#launch-rate", best ? `${formatNumber(best.simulation.launchAscentRateMps, 2)} m/s` : "-");
   setText("#burst-margin", best ? `${formatNumber(best.simulation.burstMarginM, 2)} m` : "-");
   setText("#free-lift", best ? `${formatNumber(best.simulation.freeLiftKg, 2)} kg` : "-");
+  setText("#horizontal-drift", best ? `${formatNumber(best.simulation.horizontalDriftM / 1000, 2)} km` : "-");
+  setText("#wind-vector", best ? `${formatNumber(best.simulation.horizontalWindMps, 1)} m/s` : "-");
   setText("#feasibility-badge", best ? "Machbar" : "Keine Loesung");
 
   renderTrajectory(best?.simulation.trajectory ?? []);
@@ -590,6 +601,11 @@ function renderCalculation(best: OptimizationCandidate | null): void {
       ["Trockenmasse mit Marge", `${formatNumber(dryMassWithMarginKg, 3)} kg`],
       ["verdr. Luftmasse am Start", `${formatNumber(groundDisplacedMassKg, 3)} kg`],
       ["freier Auftrieb am Start", `${formatNumber(best.simulation.freeLiftKg, 3)} kg`],
+      ["Rueckenwind", `${formatNumber(mission.tailwindMps, 1)} m/s`],
+      ["Seitenwind", `${formatNumber(mission.crosswindMps, 1)} m/s`],
+      ["Drift in Flugrichtung", `${formatNumber(best.simulation.downrangeDriftM / 1000, 2)} km`],
+      ["Seitendrift", `${formatNumber(best.simulation.crossrangeDriftM / 1000, 2)} km`],
+      ["horizontale Drift", `${formatNumber(best.simulation.horizontalDriftM / 1000, 2)} km`],
       ["Querschnitt A", `${formatNumber(crossSectionM2, 3)} m2`],
       ["mittlere Schrittweite dz", `${formatNumber(dz, 1)} m`],
       ["Integrationsschritte", `${INTEGRATION_STEPS}`],
@@ -625,6 +641,8 @@ function renderModelVisuals(): void {
         ["Max. Dauer", `${formatNumber(mission.maxDurationMin, 0)} min`],
         ["Rigging", `${formatNumber(mission.riggingMassKg, 2)} kg`],
         ["Sicherheitsmarge", `${formatNumber(mission.safetyMarginPct, 0)} %`],
+        ["Rueckenwind", `${formatNumber(mission.tailwindMps, 1)} m/s`],
+        ["Seitenwind", `${formatNumber(mission.crosswindMps, 1)} m/s`],
         ["aktive Gase", `${mission.candidateGasIds.length}`],
         ["aktive Materialien", `${mission.candidateMaterialIds.length}`],
         ["aktive Ballons", `${mission.candidateBalloonIds.length}`]
@@ -639,7 +657,8 @@ function renderModelVisuals(): void {
         ["M_air", `${formatNumber(MOLAR_MASS_AIR_KG_PER_MOL * 1000, 4)} g/mol`],
         ["Cd Default", "0,47 fuer Katalogballons"],
         ["Ballonform", "Kugelnaeherung"],
-        ["Gasmodell", "ideales Gas, T_gas = T_air"]
+        ["Gasmodell", "ideales Gas, T_gas = T_air"],
+        ["Windmodell", "konstante horizontale Komponenten"]
       ])}
     </section>
 
@@ -792,7 +811,8 @@ function renderValidation(currentReport: OptimizationReport, best: OptimizationC
       <p>
         Sie ist kein Sicherheits- oder Freigabenachweis. Herstellerdaten, reale Windprofile,
         rechtliche Grenzen und Missionshardware muessen als zusaetzliche Constraints ergaenzt
-        und gegen reale Flugdaten kalibriert werden.
+        und gegen reale Flugdaten kalibriert werden. Der aktuelle Windansatz bildet nur eine
+        konstante horizontale Drift ab.
       </p>
     </div>
     ${valueGrid([
@@ -801,6 +821,7 @@ function renderValidation(currentReport: OptimizationReport, best: OptimizationC
       ["gueltiger Anteil", `${formatNumber(validShare * 100, 1)} %`],
       ["abgelehnte Kombinationen", `${currentReport.rejected.length}`],
       ["Integrationsschritt", `${formatNumber(dz, 1)} m`],
+      ["Windbetrag", `${formatNumber(Math.hypot(mission.tailwindMps, mission.crosswindMps), 1)} m/s`],
       ["Suchauflosung", `${BINARY_SEARCH_STEPS} Binaerschritte`]
     ])}
   `;
@@ -818,7 +839,8 @@ function renderValidation(currentReport: OptimizationReport, best: OptimizationC
 
   limits.innerHTML = `
     <ul class="limit-list">
-      <li>Winddrift, Landeellipse und Luftraumfreigabe sind noch nicht modelliert.</li>
+      <li>Wind wird aktuell nur als konstante Ruecken- und Seitenwinddrift modelliert, nicht als Hoehenprofil.</li>
+      <li>Landeellipse und Luftraumfreigabe sind noch nicht modelliert.</li>
       <li>Ballonelastizitaet, Alterung, Fertigungstoleranzen und Feuchte fehlen.</li>
       <li>Gas- und Umgebungstemperatur werden gleichgesetzt.</li>
       <li>Fallschirm, Nutzlasttraeger, Tracker und Startprozedur sind nur ueber Riggingmasse angenaehert.</li>
@@ -882,6 +904,14 @@ function buildValidationChecks(
           ? "ok"
           : "warn",
       evidence: "Optimierung setzt nichtnegative variable und fixe Kosten voraus."
+    },
+    {
+      label: "Windmodell",
+      state: Math.hypot(mission.tailwindMps, mission.crosswindMps) <= 50 ? "ok" : "warn",
+      evidence: `Konstanter Windvektor ${formatNumber(
+        Math.hypot(mission.tailwindMps, mission.crosswindMps),
+        1
+      )} m/s; keine Hoehenschichtung.`
     }
   ];
 
@@ -972,6 +1002,8 @@ function trajectorySampleTable(points: TrajectoryPoint[]): string {
           <th>Rate</th>
           <th>Diameter</th>
           <th>Nettoauftrieb</th>
+          <th>Ruecken-Drift</th>
+          <th>Seitendrift</th>
         </tr>
       </thead>
       <tbody>
@@ -985,6 +1017,8 @@ function trajectorySampleTable(points: TrajectoryPoint[]): string {
                 <td>${formatNumber(point.ascentRateMps, 2)} m/s</td>
                 <td>${formatNumber(point.balloonDiameterM, 2)} m</td>
                 <td>${formatNumber(point.netLiftKg, 2)} kg</td>
+                <td>${formatNumber(point.downrangeM / 1000, 2)} km</td>
+                <td>${formatNumber(point.crossrangeM / 1000, 2)} km</td>
               </tr>
             `;
           })

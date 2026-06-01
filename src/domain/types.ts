@@ -52,6 +52,8 @@ export interface MissionParameters {
   maxDurationMin: number;
   riggingMassKg: number;
   safetyMarginPct: number;
+  tailwindMps: number;
+  crosswindMps: number;
   atmosphereId: string;
   candidateGasIds: string[];
   candidateMaterialIds: string[];
@@ -84,6 +86,8 @@ export interface TrajectoryPoint {
   ascentRateMps: number;
   balloonDiameterM: number;
   netLiftKg: number;
+  downrangeM: number;
+  crossrangeM: number;
 }
 
 export interface SimulationInput {
@@ -108,6 +112,10 @@ export interface SimulationResult {
   elapsedSeconds: number;
   maxBalloonDiameterM: number;
   burstMarginM: number;
+  downrangeDriftM: number;
+  crossrangeDriftM: number;
+  horizontalDriftM: number;
+  horizontalWindMps: number;
   gasCostEur: number;
   trajectory: TrajectoryPoint[];
 }
@@ -134,4 +142,3 @@ export interface OptimizationReport {
   candidates: OptimizationCandidate[];
   rejected: string[];
 }
-
