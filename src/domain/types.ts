@@ -218,7 +218,6 @@ export interface MissionParameters {
   selectedPayloadId?: string;
   payloadKg: number;
   targetAltitudeM: number;
-  maxDurationMin: number;
   riggingMassPct: number;
   safetyMarginPct: number;
   tailwindMps: number;
@@ -226,8 +225,6 @@ export interface MissionParameters {
   glideRangeRequiredM: number;
   glideEndAltitudeM: number;
   missionMode: MissionMode;
-  glideActivationAltitudeM: number;
-  transitionSinkRateMps: number;
   deliveryTimeMaxMin: number;
   vAirMinMps: number;
   vAirMaxMps: number;

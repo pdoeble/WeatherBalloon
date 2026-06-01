@@ -39,7 +39,7 @@ import type {
 
 type ActiveTab = "result" | "payload" | "glider" | "calculation" | "models" | "sources" | "validation";
 type CheckState = "ok" | "warn" | "fail";
-type PlotId = "trajectory" | "glide" | "designSpace" | "gliderProfile" | "sourceScatter" | "payloadScatter";
+type PlotId = "trajectory" | "glide" | "heatmap" | "gliderProfile" | "sourceScatter" | "payloadScatter";
 type AxisField = "xMin" | "xMax" | "yMin" | "yMax";
 type AxisName = "x" | "y";
 type GliderProfileMetric = "normalized" | "tas" | "mach" | "logRe" | "dynamicPressure" | "glideRatio";
@@ -197,7 +197,7 @@ let sourcePlotState: SourcePlotState = {
 let plotAxisState: Record<PlotId, AxisState> = {
   trajectory: emptyAxisState(),
   glide: emptyAxisState(),
-  designSpace: emptyAxisState(),
+  heatmap: emptyAxisState(),
   gliderProfile: emptyAxisState(),
   sourceScatter: emptyAxisState(),
   payloadScatter: emptyAxisState()
@@ -440,8 +440,8 @@ function renderShell(): void {
                 1
               )}
               ${selectField("missionMode", "Gleitmodus", mission.missionMode, [
-                ["immediate_glide", "Immediate Glide"],
-                ["delayed_glide", "Delayed Glide"]
+                ["delayed_glide", "Aktivierungshoehe optimieren"],
+                ["immediate_glide", "Sofort gleiten"]
               ])}
             `
           )}
@@ -487,8 +487,8 @@ function renderShell(): void {
           )}
 
           ${missionGroup(
-            "Glider Design-Space",
-            "Raster fuer Fluegelflaeche, Streckung und Bauklasse.",
+            "Glider-Suchraster",
+            "Raster fuer Fluegelflaeche, Streckung und Bauklasse der Heatmap.",
             `
               ${numberField("vAirMinMps", "TAS min", mission.vAirMinMps, "m/s", 0, 200, 1)}
               ${numberField("vAirMaxMps", "TAS max", mission.vAirMaxMps, "m/s", 20, 400, 1)}
@@ -513,7 +513,7 @@ function renderShell(): void {
 
         <div class="selector-block">
           <h2>Optimierungskandidaten</h2>
-          ${checkboxGroup("Gase", "gas", catalog.gases, mission.candidateGasIds)}
+          ${checkboxGroup("Gase", "gas", catalog.gases, activeCandidateIds(catalog.gases, mission.candidateGasIds))}
           ${checkboxGroup("Materialien", "material", catalog.materials, mission.candidateMaterialIds)}
           ${checkboxGroup("Ballons", "balloon", catalog.balloons, mission.candidateBalloonIds)}
         </div>
@@ -523,7 +523,7 @@ function renderShell(): void {
         <nav class="tabs" aria-label="Arbeitsbereiche">
           ${tabButton("result", "Ergebnis")}
           ${tabButton("payload", "Nutzlast")}
-          ${tabButton("glider", "Glider Design")}
+          ${tabButton("glider", "Heatmap")}
           ${tabButton("calculation", "Berechnung")}
           ${tabButton("models", "Modelle")}
           ${tabButton("sources", "Quellen")}
@@ -678,13 +678,13 @@ function renderShell(): void {
             <div class="section-heading">
               <div>
                 <span class="eyebrow">Heatmap</span>
-                <h2>S x AR</h2>
+                <h2>S x AR Heatmap</h2>
               </div>
               <span id="glider-space-summary" class="status-pill">-</span>
             </div>
-            <div id="design-space-plot-controls" class="plot-controls"></div>
+            <div id="heatmap-plot-controls" class="plot-controls"></div>
             <div class="chart-wrap">
-              <svg id="design-space-chart" role="img" aria-label="Heatmap fuer Fluegelflaeche und Streckung"></svg>
+              <svg id="heatmap-chart" role="img" aria-label="Heatmap fuer Fluegelflaeche und Streckung"></svg>
             </div>
           </section>
 
@@ -761,7 +761,7 @@ function renderShell(): void {
               ${formulaCard(
                 "Glider-Polare",
                 String.raw`C_D=C_{D0}+\frac{C_L^2}{\pi e AR}\qquad E_{\max}=\frac{1}{2}\sqrt{\frac{\pi e AR}{C_{D0}}}`,
-                "Phase 2 nutzt eine Parabelpolare fuer die erste Design-Space-Auswertung."
+                "Phase 2 nutzt eine Parabelpolare fuer die erste Heatmap-Auswertung."
               )}
               ${formulaCard(
                 "Gleitflug je Hoehe",
@@ -1112,7 +1112,7 @@ function renderPlotsOnly(): void {
   const bestGlider = best?.gliderDesign ?? report.bestGlider;
   renderTrajectory(best?.simulation.trajectory ?? []);
   renderGlideTrajectory(bestGlider);
-  renderDesignSpace(report.gliderDesignSpace, best?.gliderDesign ?? null);
+  renderHeatmap(report.gliderDesignSpace, best?.gliderDesign ?? null);
   renderGliderProfile(bestGlider);
   renderSourceExplorer();
   renderPayloadExplorer();
@@ -1166,7 +1166,7 @@ function updateOutputs(): void {
   renderCostBars(best);
   renderCandidateTable(report);
   renderCalculation(best);
-  renderDesignSpace(report.gliderDesignSpace, best?.gliderDesign ?? null);
+  renderHeatmap(report.gliderDesignSpace, best?.gliderDesign ?? null);
   renderGliderProfile(bestGlider);
   renderGliderMassBreakdown(bestGlider);
   renderModelVisuals();
@@ -1349,7 +1349,7 @@ function renderDesignSpace(space: OptimizationReport["gliderDesignSpace"], selec
   renderDesignSpaceControls();
 
   if (space.points.length === 0 || space.wingAreasM2.length === 0 || space.aspectRatios.length === 0) {
-    svg.innerHTML = `<text x="${width / 2}" y="${height / 2}" text-anchor="middle">Kein Design-Space ohne gueltigen Glider</text>`;
+    svg.innerHTML = `<text x="${width / 2}" y="${height / 2}" text-anchor="middle">Keine Heatmap ohne gueltigen Glider</text>`;
     return;
   }
 
@@ -1748,7 +1748,7 @@ function renderModelVisuals(): void {
         ["Gleit-Endhoehe", `${formatNumber(mission.glideEndAltitudeM, 0)} m`],
         ["Aktivierungshoehe", "wird optimiert"],
         ["Uebergangssinkrate", "wird berechnet"],
-        ["Design Space", `${formatNumber(mission.gliderWingAreaMinM2, 1)}-${formatNumber(mission.gliderWingAreaMaxM2, 1)} m2 / AR ${formatNumber(mission.gliderAspectRatioMin, 1)}-${formatNumber(mission.gliderAspectRatioMax, 1)}`],
+        ["Heatmap-Raster", `${formatNumber(mission.gliderWingAreaMinM2, 1)}-${formatNumber(mission.gliderWingAreaMaxM2, 1)} m2 / AR ${formatNumber(mission.gliderAspectRatioMin, 1)}-${formatNumber(mission.gliderAspectRatioMax, 1)}`],
         ["TAS Bereich", `${formatNumber(mission.vAirMinMps, 0)}-${formatNumber(mission.vAirMaxMps, 0)} m/s`],
         ["aktive Gase", `${mission.candidateGasIds.length}`],
         ["aktive Materialien", `${mission.candidateMaterialIds.length}`],

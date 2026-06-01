@@ -24,6 +24,7 @@ const WING_LOAD_EXPONENT = 0.3;
 const MASS_ITERATIONS_MAX = 40;
 const MASS_REL_TOL = 1e-4;
 const ACTIVATION_SEARCH_STEPS = 40;
+const TRANSITION_DRAG_COEFFICIENT = 0.8;
 
 interface GlideProfileSimulation {
   glideActivationAltitudeM: number;
@@ -115,7 +116,15 @@ export function evaluateGliderDesign(
   const cost = computeGliderCost(mass, design, buildClass);
   const releaseAltitudeM = Math.max(mission.targetAltitudeM, mission.glideEndAltitudeM);
   const endAltitudeM = Math.max(0, Math.min(mission.glideEndAltitudeM, releaseAltitudeM));
-  const transitionSinkRateMps = computeTransitionSinkRateMps(mission, buildClass, atmosphere, releaseAltitudeM, endAltitudeM);
+  const transitionSinkRateMps = computeTransitionSinkRateMps(
+    mission,
+    buildClass,
+    atmosphere,
+    geometry,
+    mass,
+    releaseAltitudeM,
+    endAltitudeM
+  );
 
   if (geometry.spanM > mission.gliderSpanMaxM) {
     hardFailures.push(`SPAN_FAIL: b=${geometry.spanM.toFixed(2)} m > ${mission.gliderSpanMaxM.toFixed(2)} m.`);
@@ -434,6 +443,8 @@ function computeTransitionSinkRateMps(
   mission: MissionParameters,
   buildClass: BuildClassModel,
   atmosphere: AtmosphereModel,
+  geometry: GliderGeometry,
+  mass: GliderMassBreakdown,
   releaseAltitudeM: number,
   endAltitudeM: number
 ): number {
@@ -443,12 +454,21 @@ function computeTransitionSinkRateMps(
 
   const sampleAltitudeM = (releaseAltitudeM + endAltitudeM) / 2;
   const sample = sampleAtmosphere(atmosphere, sampleAltitudeM);
+  const terminalSinkRateMps = Math.sqrt(
+    (2 * mass.launchMassKg * G0) /
+      (Math.max(sample.densityKgM3, 1e-9) * geometry.wingAreaM2 * TRANSITION_DRAG_COEFFICIENT)
+  );
   const tasLimit = mission.vAirMaxMps > 0 ? mission.vAirMaxMps : Number.POSITIVE_INFINITY;
   const machLimit = buildClass.machLimit * sample.speedOfSoundMps;
   const qLimit = Math.sqrt((2 * buildClass.maxDynamicPressurePa) / Math.max(sample.densityKgM3, 1e-9));
-  const limit = Math.min(tasLimit, machLimit, qLimit);
+  const upperLimit = Math.min(tasLimit, machLimit, qLimit);
+  const lowerLimit = Math.max(5, mission.vAirMinMps);
 
-  return Math.max(5, limit * 0.85);
+  if (upperLimit < lowerLimit) {
+    return upperLimit;
+  }
+
+  return clamp(terminalSinkRateMps, lowerLimit, upperLimit);
 }
 
 function transitionMetrics(

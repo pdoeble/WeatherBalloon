@@ -77,6 +77,26 @@ describe("glider pre-design model checks", () => {
     expect(delayed.totalElapsedSeconds).not.toBeCloseTo(immediate.totalElapsedSeconds, 3);
     expect(delayed.transitionSeconds).toBeGreaterThan(0);
   });
+
+  it("computes transition sink rate from the design instead of a mission input", () => {
+    const delayed = evaluateGliderDesign(testDesign, missionWithMode("delayed_glide"), testBuildClass, testAtmosphere);
+    const heavierDesign = evaluateGliderDesign(
+      { ...testDesign, wingAreaM2: 0.55 },
+      missionWithMode("delayed_glide"),
+      testBuildClass,
+      testAtmosphere
+    );
+
+    expect(delayed.transitionSinkRateMps).toBeGreaterThan(0);
+    expect(heavierDesign.transitionSinkRateMps).toBeGreaterThan(delayed.transitionSinkRateMps);
+  });
+
+  it("optimizes delayed-glide activation altitude inside the release envelope", () => {
+    const delayed = evaluateGliderDesign(testDesign, missionWithMode("delayed_glide"), testBuildClass, testAtmosphere);
+
+    expect(delayed.glideActivationAltitudeM).toBeGreaterThanOrEqual(delayed.requiredEndAltitudeM);
+    expect(delayed.glideActivationAltitudeM).toBeLessThanOrEqual(delayed.releaseAltitudeM);
+  });
 });
 
 function missionWithMode(mode: MissionParameters["missionMode"]): MissionParameters {
