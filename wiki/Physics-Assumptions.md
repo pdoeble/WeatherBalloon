@@ -108,7 +108,19 @@ average_rate = target_altitude / t
 
 Aktuell verwendet die App `220` Integrationsschritte.
 
-## 7. Constraints
+## 7. Winddrift
+
+Ruecken- und Seitenwind werden als konstante horizontale Komponenten eingegeben. Sie beeinflussen aktuell nicht die vertikale Aufstiegsrate und nicht die Kostenoptimierung. Aus der simulierten Flugzeit wird eine erste Driftabschaetzung berechnet:
+
+```text
+x = v_tail * t
+y = v_cross * t
+r = sqrt(x^2 + y^2)
+```
+
+Dabei ist `x` die Drift in Flugrichtung, `y` die Seitendrift und `r` der horizontale Driftbetrag. Ein echtes Windprofil ueber der Hoehe ist noch nicht modelliert.
+
+## 8. Constraints
 
 Eine Kombination ist gueltig, wenn alle Bedingungen erfuellt sind:
 
@@ -120,7 +132,7 @@ free_lift(z) > 0 for all sampled z
 t <= max_duration
 ```
 
-## 8. Kostenoptimierung
+## 9. Kostenoptimierung
 
 Pro Ballon/Material/Gas-Kombination wird zuerst das groesste noch zulaessige Startvolumen bestimmt:
 
@@ -143,9 +155,9 @@ total_cost = balloon_cost + gas_cost
 
 Alle gueltigen Kandidaten werden nach `total_cost` sortiert.
 
-## 9. Nicht modelliert
+## 10. Nicht modelliert
 
-- Winddrift, Landeellipse und Luftraumfreigabe.
+- Hoehenabhaengige Windprofile, Landeellipse und Luftraumfreigabe.
 - Temperaturdifferenz zwischen Gas und Umgebung.
 - Ballon-Alterung, Chargentoleranzen, Feuchte und UV-Einfluss.
 - Fallschirm, Tracker, Nutzlasttraeger und Startprozedur jenseits der Riggingmasse.

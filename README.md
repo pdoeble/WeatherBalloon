@@ -55,9 +55,11 @@ Im UI kann die Modellbibliothek als JSON bearbeitet und direkt angewendet werden
 Die rechte Seite ist in Tabs gegliedert:
 
 - `Ergebnis`: Kostenminimum, Flugprofil, Kostenbreakdown und Kandidatenrangliste.
-- `Berechnung`: verwendete Formeln, Zwischenschritte und Hoehensamples des besten Setups.
+- `Berechnung`: gerenderte Formeln, Zwischenschritte und Hoehensamples des besten Setups.
 - `Modelle`: Missionsannahmen, Konstanten, Atmosphaere, Gas-, Material- und Ballonmodelle.
 - `Validierung`: Plausibilitaetschecks, Grenzen des Ansatzes und abgelehnte Kandidaten.
+
+Ruecken- und Seitenwind sind Missionsparameter. Sie werden als konstante horizontale Windkomponenten interpretiert und ergeben eine Driftabschaetzung aus der simulierten Flugzeit.
 
 ## GitHub Pages
 
