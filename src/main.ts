@@ -2,6 +2,7 @@ import "./styles.css";
 import "katex/dist/katex.min.css";
 import { renderToString } from "katex";
 import { defaultCatalog, defaultMission } from "./data/catalog";
+import payloadCatalogJson from "./data/payload.json";
 import {
   G0,
   ISA_LAYERS,
@@ -15,7 +16,9 @@ import {
   estimateBurstAltitudeFromLaunchVolume,
   getNetLiftKgPerM3,
   INTEGRATION_STEPS,
+  massWithRigging,
   materializeBalloon,
+  riggingMassFromStartMass,
   sphereVolumeFromDiameter
 } from "./domain/physics";
 import type {
@@ -34,12 +37,23 @@ import type {
   TrajectoryPoint
 } from "./domain/types";
 
-type ActiveTab = "result" | "glider" | "calculation" | "models" | "sources" | "validation";
+type ActiveTab = "result" | "payload" | "glider" | "calculation" | "models" | "sources" | "validation";
 type CheckState = "ok" | "warn" | "fail";
-type PlotId = "trajectory" | "glide" | "designSpace" | "gliderProfile" | "sourceScatter";
+type PlotId = "trajectory" | "glide" | "designSpace" | "gliderProfile" | "sourceScatter" | "payloadScatter";
 type AxisField = "xMin" | "xMax" | "yMin" | "yMax";
 type AxisName = "x" | "y";
 type GliderProfileMetric = "normalized" | "tas" | "mach" | "logRe" | "dynamicPressure" | "glideRatio";
+type PayloadPlotMetricKey =
+  | "massKg"
+  | "lengthMm"
+  | "diameterMm"
+  | "caliberMm"
+  | "widthMm"
+  | "heightMm"
+  | "explosiveFillKg"
+  | "fillMassFraction"
+  | "slenderness";
+type PayloadColorMode = PayloadPlotMetricKey | "category" | "effectMechanism" | "dataQuality";
 type SourcePlotMetricKey =
   | "baseMassKg"
   | "baseCostEur"
@@ -60,6 +74,63 @@ interface SelectedModels {
   material: BalloonMaterialModel;
   gliderDesign: GliderDesignResult;
   materializedBalloon: MaterializedBalloon;
+}
+
+interface PayloadCatalogSource {
+  name: string;
+  url: string;
+}
+
+interface PayloadCatalog {
+  metadata: {
+    purpose: string;
+  };
+  sources: Record<string, PayloadCatalogSource>;
+  effectMechanismLegend: Record<string, string>;
+  items: PayloadItem[];
+}
+
+interface PayloadItem {
+  id: string;
+  name: string;
+  category: string;
+  caliberMm: number | null;
+  massKg: number;
+  massBasis: string;
+  projectileMassKg?: number;
+  lengthMm: number | null;
+  diameterMm: number | null;
+  widthMm: number | null;
+  heightMm: number | null;
+  explosiveFillKg: number | null;
+  effectMechanism: string;
+  fuzeFunctionClass: string;
+  sourceRefs: string[];
+  dataQuality: string;
+  derivedFromRange: boolean;
+  derivationNote?: string;
+}
+
+interface PayloadPlotMetric {
+  key: PayloadPlotMetricKey;
+  label: string;
+  unit: string;
+  value: (payload: PayloadItem) => number | null;
+}
+
+interface PayloadPlotState {
+  x: PayloadPlotMetricKey;
+  y: PayloadPlotMetricKey;
+  size: PayloadPlotMetricKey;
+  color: PayloadColorMode;
+}
+
+interface PayloadFilterState {
+  query: string;
+  category: string;
+  effectMechanism: string;
+  dataQuality: string;
+  maxMassKg: number | null;
 }
 
 interface SourcePlotMetric {
@@ -103,6 +174,20 @@ let report: OptimizationReport = optimizeMission(catalog, mission);
 let activeTab: ActiveTab = "result";
 let delegatedPlotEventsBound = false;
 let gliderProfileMetric: GliderProfileMetric = "normalized";
+const payloadCatalog = payloadCatalogJson as PayloadCatalog;
+let payloadFilterState: PayloadFilterState = {
+  query: "",
+  category: "all",
+  effectMechanism: "all",
+  dataQuality: "all",
+  maxMassKg: null
+};
+let payloadPlotState: PayloadPlotState = {
+  x: "massKg",
+  y: "lengthMm",
+  size: "explosiveFillKg",
+  color: "category"
+};
 let sourcePlotState: SourcePlotState = {
   x: "baseMassKg",
   y: "baseBurstDiameterM",
@@ -114,8 +199,70 @@ let plotAxisState: Record<PlotId, AxisState> = {
   glide: emptyAxisState(),
   designSpace: emptyAxisState(),
   gliderProfile: emptyAxisState(),
-  sourceScatter: emptyAxisState()
+  sourceScatter: emptyAxisState(),
+  payloadScatter: emptyAxisState()
 };
+
+const PAYLOAD_PLOT_METRICS: PayloadPlotMetric[] = [
+  {
+    key: "massKg",
+    label: "Masse",
+    unit: "kg",
+    value: (payload) => payload.massKg
+  },
+  {
+    key: "lengthMm",
+    label: "Laenge",
+    unit: "mm",
+    value: (payload) => payload.lengthMm
+  },
+  {
+    key: "diameterMm",
+    label: "Diameter",
+    unit: "mm",
+    value: (payload) => payload.diameterMm
+  },
+  {
+    key: "caliberMm",
+    label: "Kaliber",
+    unit: "mm",
+    value: (payload) => payload.caliberMm
+  },
+  {
+    key: "widthMm",
+    label: "Breite",
+    unit: "mm",
+    value: (payload) => payload.widthMm
+  },
+  {
+    key: "heightMm",
+    label: "Hoehe",
+    unit: "mm",
+    value: (payload) => payload.heightMm
+  },
+  {
+    key: "explosiveFillKg",
+    label: "Fuellmasse",
+    unit: "kg",
+    value: (payload) => payload.explosiveFillKg
+  },
+  {
+    key: "fillMassFraction",
+    label: "Fuellanteil",
+    unit: "%",
+    value: (payload) =>
+      payload.explosiveFillKg === null || payload.massKg <= 0 ? null : (payload.explosiveFillKg / payload.massKg) * 100
+  },
+  {
+    key: "slenderness",
+    label: "L/D",
+    unit: "-",
+    value: (payload) =>
+      payload.lengthMm === null || payload.diameterMm === null || payload.diameterMm <= 0
+        ? null
+        : payload.lengthMm / payload.diameterMm
+  }
+];
 
 const SOURCE_PLOT_METRICS: SourcePlotMetric[] = [
   {
@@ -254,7 +401,7 @@ function renderShell(): void {
             "Mission",
             "Nutzlast, Ziel und harte Zeit-/Reichweitenanforderungen.",
             `
-              ${numberField("payloadKg", "Glider-Nutzlast", mission.payloadKg, "kg", 0.1, 50, 0.1)}
+              ${payloadMissionSummary()}
               ${numberField(
                 "targetAltitudeM",
                 "Aussetz-/Zielhoehe",
@@ -264,14 +411,15 @@ function renderShell(): void {
                 45_000,
                 100
               )}
-              ${numberField(
+              ${scaledNumberField(
                 "glideRangeRequiredM",
                 "Reichweite",
                 mission.glideRangeRequiredM,
-                "m",
+                "km",
+                1,
                 1_000,
-                1_000_000,
-                1_000
+                1,
+                1000
               )}
               ${numberField(
                 "glideEndAltitudeM",
@@ -318,41 +466,14 @@ function renderShell(): void {
                 </select>
                 <small>-</small>
               </label>
-              ${numberField(
-                "glideActivationAltitudeM",
-                "Aktivierungshoehe",
-                mission.glideActivationAltitudeM,
-                "m",
-                500,
-                45_000,
-                100
-              )}
-              ${numberField(
-                "transitionSinkRateMps",
-                "Uebergang sinkt",
-                mission.transitionSinkRateMps,
-                "m/s",
-                1,
-                120,
-                1
-              )}
             `
           )}
 
           ${missionGroup(
             "Ballon-Aufstieg",
-            "Massenaufschlag und maximale Aufstiegsphase fuer die Ballonsuche.",
+            "Massenaufschlag fuer den getragenen Startmassen-Stack.",
             `
-              ${numberField(
-                "maxDurationMin",
-                "Max. Aufstieg",
-                mission.maxDurationMin,
-                "min",
-                10,
-                600,
-                1
-              )}
-              ${numberField("riggingMassKg", "Rigging", mission.riggingMassKg, "kg", 0, 20, 0.05)}
+              ${numberField("riggingMassPct", "Rigging", mission.riggingMassPct, "% Startmasse", 0, 50, 0.5)}
               ${numberField(
                 "safetyMarginPct",
                 "Sicherheitsmarge",
@@ -386,15 +507,6 @@ function renderShell(): void {
               ${numberField("gliderSpanMaxM", "Spannweite max", mission.gliderSpanMaxM, "m", 1, 80, 0.1)}
               ${numberField("gliderThicknessRatio", "t/c", mission.gliderThicknessRatio, "-", 0.05, 0.2, 0.01)}
               ${numberField("gliderTaperRatio", "Zuspitzung", mission.gliderTaperRatio, "-", 0.2, 1, 0.05)}
-              ${selectField("gliderHeatmapMetric", "Heatmap", mission.gliderHeatmapMetric, [
-                ["feasibility", "Feasibility"],
-                ["totalCost", "Gesamtkosten"],
-                ["gliderCost", "Gliderkosten"],
-                ["range", "Reichweite"],
-                ["time", "Zeit"],
-                ["mach", "Mach max"],
-                ["reynolds", "Re min"]
-              ])}
             `
           )}
         </form>
@@ -410,6 +522,7 @@ function renderShell(): void {
       <section class="results" aria-label="Simulationsergebnisse">
         <nav class="tabs" aria-label="Arbeitsbereiche">
           ${tabButton("result", "Ergebnis")}
+          ${tabButton("payload", "Nutzlast")}
           ${tabButton("glider", "Glider Design")}
           ${tabButton("calculation", "Berechnung")}
           ${tabButton("models", "Modelle")}
@@ -466,6 +579,8 @@ function renderShell(): void {
               <span><strong id="glide-re">-</strong><small>min. Reynolds</small></span>
               <span><strong id="glide-time">-</strong><small>Gleitzeit</small></span>
               <span><strong id="glide-lateral">-</strong><small>Seitendrift</small></span>
+              <span><strong id="glide-activation">-</strong><small>Aktivierungshoehe</small></span>
+              <span><strong id="transition-sink">-</strong><small>Uebergang sinkt</small></span>
             </div>
           </section>
 
@@ -504,6 +619,53 @@ function renderShell(): void {
           </section>
         </section>
 
+        <section id="tab-payload" class="tab-panel" data-tab-panel="payload">
+          <div class="kpi-grid payload-kpi-grid">
+            ${kpiCard("Ausgewaehlte Nutzlast", "payload-kpi-name", "-")}
+            ${kpiCard("Masse", "payload-kpi-mass", "-")}
+            ${kpiCard("Abmessungen", "payload-kpi-dimensions", "-")}
+            ${kpiCard("Datenqualitaet", "payload-kpi-quality", "-")}
+          </div>
+
+          <section class="panel payload-panel">
+            <div class="section-heading">
+              <div>
+                <span class="eyebrow">Katalog</span>
+                <h2>Nutzlastauswahl</h2>
+              </div>
+              <span id="payload-filter-count" class="status-pill">-</span>
+            </div>
+            <div id="payload-controls" class="payload-controls"></div>
+            <div class="payload-plot-layout">
+              <div class="payload-chart-wrap">
+                <svg id="payload-scatter-chart" role="img" aria-label="Nutzlastkatalog als Scatterplot"></svg>
+              </div>
+              <div id="payload-legend" class="source-legend"></div>
+            </div>
+          </section>
+
+          <section class="split payload-detail-layout">
+            <div class="panel payload-panel">
+              <div class="section-heading">
+                <div>
+                  <span class="eyebrow">Auswahl</span>
+                  <h2>Objektprofil</h2>
+                </div>
+              </div>
+              <div id="payload-selected-detail"></div>
+            </div>
+            <div class="panel payload-panel">
+              <div class="section-heading">
+                <div>
+                  <span class="eyebrow">Treffer</span>
+                  <h2>Katalogobjekte</h2>
+                </div>
+              </div>
+              <div id="payload-table" class="table-wrap"></div>
+            </div>
+          </section>
+        </section>
+
         <section id="tab-glider" class="tab-panel" data-tab-panel="glider">
           <div class="kpi-grid">
             ${kpiCard("Gliderkosten", "glider-design-cost", "-")}
@@ -515,14 +677,14 @@ function renderShell(): void {
           <section class="panel chart-panel">
             <div class="section-heading">
               <div>
-                <span class="eyebrow">Design-Space</span>
-                <h2>Glider S x AR</h2>
+                <span class="eyebrow">Heatmap</span>
+                <h2>S x AR</h2>
               </div>
               <span id="glider-space-summary" class="status-pill">-</span>
             </div>
             <div id="design-space-plot-controls" class="plot-controls"></div>
             <div class="chart-wrap">
-              <svg id="design-space-chart" role="img" aria-label="Design-Space Heatmap fuer Fluegelflaeche und Streckung"></svg>
+              <svg id="design-space-chart" role="img" aria-label="Heatmap fuer Fluegelflaeche und Streckung"></svg>
             </div>
           </section>
 
@@ -746,12 +908,20 @@ function bindInputs(): void {
     });
   });
 
+  document.querySelectorAll<HTMLButtonElement>("[data-open-tab]").forEach((button) => {
+    button.addEventListener("click", () => {
+      activeTab = button.dataset.openTab as ActiveTab;
+      updateTabState();
+    });
+  });
+
   document.querySelectorAll<HTMLInputElement>("[data-field]").forEach((input) => {
     input.addEventListener("input", () => {
       const field = input.dataset.field as keyof MissionParameters;
+      const scale = Number(input.dataset.scale ?? "1");
       mission = {
         ...mission,
-        [field]: Number(input.value)
+        [field]: Number(input.value) * scale
       };
       updateOutputs();
     });
@@ -831,9 +1001,46 @@ function bindPlotControlEvents(): void {
     return;
   }
 
+  appRoot.addEventListener("input", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) {
+      return;
+    }
+
+    if (target.matches("[data-payload-filter]")) {
+      updatePayloadFilterFromControl(target);
+      renderPayloadResults();
+    }
+  });
+
   appRoot.addEventListener("change", (event) => {
     const target = event.target;
     if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) {
+      return;
+    }
+
+    if (target.matches("[data-payload-filter]")) {
+      updatePayloadFilterFromControl(target);
+      renderPayloadResults();
+      return;
+    }
+
+    if (target.matches("[data-payload-plot]")) {
+      const field = target.dataset.payloadPlot as keyof PayloadPlotState | undefined;
+      if (!field) {
+        return;
+      }
+      payloadPlotState = {
+        ...payloadPlotState,
+        [field]: target.value
+      } as PayloadPlotState;
+      if (field === "x" || field === "y") {
+        plotAxisState = {
+          ...plotAxisState,
+          payloadScatter: emptyAxisState()
+        };
+      }
+      renderPayloadExplorer();
       return;
     }
 
@@ -861,10 +1068,27 @@ function bindPlotControlEvents(): void {
         gliderProfile: emptyAxisState()
       };
       renderPlotsOnly();
+      return;
+    }
+
+    if (target.matches("[data-heatmap-metric]")) {
+      mission = {
+        ...mission,
+        gliderHeatmapMetric: target.value as MissionParameters["gliderHeatmapMetric"]
+      };
+      renderPlotsOnly();
     }
   });
 
   appRoot.addEventListener("click", (event) => {
+    const payloadButton =
+      event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>("[data-payload-select]") : null;
+    if (payloadButton) {
+      selectPayload(payloadButton.dataset.payloadSelect);
+      updateOutputs();
+      return;
+    }
+
     const button = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>("[data-axis-reset]") : null;
     if (!button) {
       return;
@@ -891,6 +1115,7 @@ function renderPlotsOnly(): void {
   renderDesignSpace(report.gliderDesignSpace, best?.gliderDesign ?? null);
   renderGliderProfile(bestGlider);
   renderSourceExplorer();
+  renderPayloadExplorer();
 }
 
 function updateOutputs(): void {
@@ -920,6 +1145,11 @@ function updateOutputs(): void {
   setText("#glide-re", bestGlider ? `${formatNumber(bestGlider.minReynolds, 0)}` : "-");
   setText("#glide-time", bestGlider ? `${formatNumber(bestGlider.totalElapsedSeconds / 60, 1)} min` : "-");
   setText("#glide-lateral", bestGlider ? `${formatNumber(bestGlider.lateralDriftM / 1000, 1)} km` : "-");
+  setText(
+    "#glide-activation",
+    bestGlider ? `${formatNumber(bestGlider.glideActivationAltitudeM / 1000, 1)} km` : "-"
+  );
+  setText("#transition-sink", bestGlider ? `${formatNumber(bestGlider.transitionSinkRateMps, 1)} m/s` : "-");
   setText("#glider-design-cost", bestGlider ? formatCurrency(bestGlider.cost.totalEur) : "-");
   setText("#glider-design-mass", bestGlider ? `${formatNumber(bestGlider.mass.launchMassKg, 2)} kg` : "-");
   setText("#glider-design-ratio", bestGlider ? `${formatNumber(bestGlider.aerodynamics.bestGlideRatio, 1)}` : "-");
@@ -929,6 +1159,7 @@ function updateOutputs(): void {
     `${report.gliderDesignSpace.feasibleCount}/${report.gliderDesignSpace.points.length} Designs`
   );
   setText("#feasibility-badge", best ? "Machbar" : "Keine Loesung");
+  renderPayloadSummary();
 
   renderTrajectory(best?.simulation.trajectory ?? []);
   renderGlideTrajectory(bestGlider);
@@ -940,6 +1171,7 @@ function updateOutputs(): void {
   renderGliderMassBreakdown(bestGlider);
   renderModelVisuals();
   renderSourceExplorer();
+  renderPayloadExplorer();
   renderValidation(report, best);
   updateTabState();
 }
@@ -968,7 +1200,7 @@ function renderTrajectory(points: TrajectoryPoint[]): void {
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   const autoX: [number, number] = [
     0,
-    Math.max(1, ...points.map((point) => point.elapsedSeconds / 60), mission.maxDurationMin)
+    Math.max(1, ...points.map((point) => point.elapsedSeconds / 60), mission.deliveryTimeMaxMin)
   ];
   const autoY: [number, number] = [
     0,
@@ -1114,7 +1346,7 @@ function renderDesignSpace(space: OptimizationReport["gliderDesignSpace"], selec
   const height = 340;
   const pad = { top: 24, right: 28, bottom: 50, left: 68 };
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  renderPlotAxisControls("#design-space-plot-controls", "designSpace", "Fluegelflaeche S", "Streckung AR", "m2", "-");
+  renderDesignSpaceControls();
 
   if (space.points.length === 0 || space.wingAreasM2.length === 0 || space.aspectRatios.length === 0) {
     svg.innerHTML = `<text x="${width / 2}" y="${height / 2}" text-anchor="middle">Kein Design-Space ohne gueltigen Glider</text>`;
@@ -1174,7 +1406,10 @@ function renderDesignSpace(space: OptimizationReport["gliderDesignSpace"], selec
                 `S=${formatNumber(point.wingAreaM2, 2)} m2, AR=${formatNumber(point.aspectRatio, 1)}, R=${formatNumber(
                   point.groundRangeM / 1000,
                   1
-                )} km, Zeit=${formatNumber(point.flightTimeSeconds / 60, 1)} min, ${formatCurrency(
+                )} km, Aktivierung=${formatNumber(point.glideActivationAltitudeM / 1000, 1)} km, Zeit=${formatNumber(
+                  point.flightTimeSeconds / 60,
+                  1
+                )} min, ${formatCurrency(
                   point.totalCostEur ?? point.gliderCostEur ?? 0
                 )}, ${point.dominantIssue}`
               )}</title>
@@ -1410,6 +1645,8 @@ function renderCalculation(best: OptimizationCandidate | null): void {
   const groundDisplacedMassKg = ground.densityKgM3 * best.launchVolumeM3;
   const crossSectionM2 = Math.PI * Math.pow(best.simulation.launchDiameterM / 2, 2);
   const dz = Math.max(1, mission.targetAltitudeM / INTEGRATION_STEPS);
+  const riggingMassKg = riggingMassFromStartMass(selected.gliderDesign.mass.launchMassKg, mission.riggingMassPct);
+  const carriedStackKg = massWithRigging(selected.gliderDesign.mass.launchMassKg, mission.riggingMassPct);
 
   steps.innerHTML = `
     ${valueGrid([
@@ -1424,6 +1661,9 @@ function renderCalculation(best: OptimizationCandidate | null): void {
       ["eff. molare Gasmasse", `${formatNumber(effectiveMolarMassKgPerMol * 1000, 2)} g/mol`],
       ["Gasmasse", `${formatNumber(best.simulation.gasMassKg, 3)} kg`],
       ["Trockenmasse", `${formatNumber(best.simulation.dryMassKg, 3)} kg`],
+      ["Glider-Startmasse", `${formatNumber(selected.gliderDesign.mass.launchMassKg, 3)} kg`],
+      ["Rigging", `${formatNumber(riggingMassKg, 3)} kg (${formatNumber(mission.riggingMassPct, 1)} % Startmasse)`],
+      ["getragene Startmasse", `${formatNumber(carriedStackKg, 3)} kg`],
       ["Ballonmasse inkl. Material", `${formatNumber(selected.materializedBalloon.massKg, 3)} kg`],
       ["Berstdiameter inkl. Material", `${formatNumber(selected.materializedBalloon.burstDiameterM, 2)} m`],
       [
@@ -1443,6 +1683,8 @@ function renderCalculation(best: OptimizationCandidate | null): void {
       ["horizontale Drift", `${formatNumber(best.simulation.horizontalDriftM / 1000, 2)} km`],
       ["Glider-Reichweite", `${formatNumber(selected.gliderDesign.groundRangeM / 1000, 1)} km`],
       ["Reichweitenmarge", `${formatNumber(selected.gliderDesign.rangeMarginM / 1000, 1)} km`],
+      ["optimierte Aktivierung", `${formatNumber(selected.gliderDesign.glideActivationAltitudeM, 0)} m`],
+      ["berechnete Uebergangssinkrate", `${formatNumber(selected.gliderDesign.transitionSinkRateMps, 1)} m/s`],
       ["max. Mach Glider", `${formatNumber(selected.gliderDesign.maxMach, 2)}`],
       ["min. Re Glider", `${formatNumber(selected.gliderDesign.minReynolds, 0)}`],
       ["Querschnitt A", `${formatNumber(crossSectionM2, 3)} m2`],
@@ -1483,23 +1725,29 @@ function renderModelVisuals(): void {
   const maxGasCost = Math.max(...catalog.gases.map((gas) => gas.costPerM3Eur), 1);
   const maxBalloonCost = Math.max(...catalog.balloons.map((balloon) => balloon.baseCostEur), 1);
   const maxBurst = Math.max(...catalog.balloons.map((balloon) => balloon.baseBurstDiameterM), 1);
+  const selectedPayload = selectedPayloadItem();
 
   container.innerHTML = `
     <section class="model-section">
       <h3>Missionsannahmen</h3>
       ${valueGrid([
-        ["Nutzlast", `${formatNumber(mission.payloadKg, 2)} kg`],
+        [
+          "Nutzlast",
+          selectedPayload
+            ? `${selectedPayload.name} (${formatNumber(selectedPayload.massKg, 3)} kg)`
+            : `${formatNumber(mission.payloadKg, 2)} kg`
+        ],
         ["Zielhoehe", `${formatNumber(mission.targetAltitudeM, 0)} m`],
-        ["Max. Aufstieg", `${formatNumber(mission.maxDurationMin, 0)} min`],
         ["Max. Gesamtzeit", `${formatNumber(mission.deliveryTimeMaxMin, 0)} min`],
         ["Gleitmodus", mission.missionMode],
-        ["Rigging", `${formatNumber(mission.riggingMassKg, 2)} kg`],
+        ["Rigging", `${formatNumber(mission.riggingMassPct, 1)} % der Startmasse`],
         ["Sicherheitsmarge", `${formatNumber(mission.safetyMarginPct, 0)} %`],
         ["Rueckenwind", `${formatNumber(mission.tailwindMps, 1)} m/s`],
         ["Seitenwind", `${formatNumber(mission.crosswindMps, 1)} m/s`],
         ["Gleitreichweite", `${formatNumber(mission.glideRangeRequiredM / 1000, 1)} km`],
         ["Gleit-Endhoehe", `${formatNumber(mission.glideEndAltitudeM, 0)} m`],
-        ["Aktivierungshoehe", `${formatNumber(mission.glideActivationAltitudeM, 0)} m`],
+        ["Aktivierungshoehe", "wird optimiert"],
+        ["Uebergangssinkrate", "wird berechnet"],
         ["Design Space", `${formatNumber(mission.gliderWingAreaMinM2, 1)}-${formatNumber(mission.gliderWingAreaMaxM2, 1)} m2 / AR ${formatNumber(mission.gliderAspectRatioMin, 1)}-${formatNumber(mission.gliderAspectRatioMax, 1)}`],
         ["TAS Bereich", `${formatNumber(mission.vAirMinMps, 0)}-${formatNumber(mission.vAirMaxMps, 0)} m/s`],
         ["aktive Gase", `${mission.candidateGasIds.length}`],
@@ -1689,6 +1937,645 @@ function renderModelVisuals(): void {
       </div>
     </section>
   `;
+}
+
+function renderPayloadSummary(): void {
+  const payload = selectedPayloadItem();
+
+  setText("#payload-summary-name", payload?.name ?? "Keine Nutzlast");
+  setText("#payload-summary-mass", payload ? `${formatNumber(payload.massKg, 3)} kg` : "-");
+  setText(
+    "#payload-summary-category",
+    payload ? `${payloadCategoryLabel(payload.category)} / ${payloadEffectLabel(payload.effectMechanism)}` : "-"
+  );
+  setText("#payload-kpi-name", payload?.name ?? "-");
+  setText("#payload-kpi-mass", payload ? `${formatNumber(payload.massKg, 3)} kg` : "-");
+  setText("#payload-kpi-dimensions", payload ? payloadDimensions(payload) : "-");
+  setText("#payload-kpi-quality", payload ? payloadQualityLabel(payload.dataQuality) : "-");
+}
+
+function renderPayloadExplorer(): void {
+  renderPayloadSummary();
+
+  const controls = document.querySelector<HTMLDivElement>("#payload-controls");
+  if (!controls) {
+    return;
+  }
+
+  const xMetric = payloadMetricByKey(payloadPlotState.x);
+  const yMetric = payloadMetricByKey(payloadPlotState.y);
+
+  controls.innerHTML = `
+    <div class="payload-control-group">
+      <label class="field">
+        <span>Suche</span>
+        <input data-payload-filter="query" type="search" value="${escapeHtml(payloadFilterState.query)}" />
+      </label>
+      ${payloadFilterSelect("category", "Kategorie", payloadFilterState.category, payloadCategoryOptions())}
+      ${payloadFilterSelect("effectMechanism", "Wirkklasse", payloadFilterState.effectMechanism, payloadEffectOptions())}
+      ${payloadFilterSelect("dataQuality", "Datenqualitaet", payloadFilterState.dataQuality, payloadQualityOptions())}
+      <label class="field">
+        <span>Masse max.</span>
+        <input
+          data-payload-filter="maxMassKg"
+          type="number"
+          step="0.1"
+          min="0"
+          value="${payloadFilterState.maxMassKg === null ? "" : String(payloadFilterState.maxMassKg)}"
+          placeholder="alle"
+        />
+      </label>
+    </div>
+    <div class="payload-control-group">
+      ${payloadPlotSelect("x", "X-Achse", payloadPlotState.x, payloadMetricOptions())}
+      ${payloadPlotSelect("y", "Y-Achse", payloadPlotState.y, payloadMetricOptions())}
+      ${payloadPlotSelect("size", "Punktgroesse", payloadPlotState.size, payloadMetricOptions())}
+      ${payloadPlotSelect("color", "Punktfarbe", payloadPlotState.color, payloadColorOptions())}
+    </div>
+    ${plotAxisControlsHtml(
+      "payloadScatter",
+      `${xMetric.label} [${xMetric.unit}]`,
+      `${yMetric.label} [${yMetric.unit}]`,
+      "Nutzlastplot-Achsen"
+    )}
+  `;
+
+  renderPayloadResults();
+}
+
+function renderPayloadResults(): void {
+  renderPayloadSummary();
+
+  const svg = document.querySelector<SVGSVGElement>("#payload-scatter-chart");
+  const legend = document.querySelector<HTMLDivElement>("#payload-legend");
+  const detail = document.querySelector<HTMLDivElement>("#payload-selected-detail");
+  const table = document.querySelector<HTMLDivElement>("#payload-table");
+  const items = filteredPayloadItems();
+
+  setText("#payload-filter-count", `${items.length}/${payloadCatalog.items.length} Objekte`);
+
+  if (svg && legend) {
+    renderPayloadScatter(svg, legend, items);
+  }
+  if (detail) {
+    renderPayloadSelectedDetail(detail);
+  }
+  if (table) {
+    renderPayloadTable(table, items);
+  }
+}
+
+function renderPayloadScatter(svg: SVGSVGElement, legend: HTMLDivElement, items: PayloadItem[]): void {
+  const width = 980;
+  const height = 430;
+  const pad = { top: 32, right: 34, bottom: 64, left: 76 };
+  const xMetric = payloadMetricByKey(payloadPlotState.x);
+  const yMetric = payloadMetricByKey(payloadPlotState.y);
+  const sizeMetric = payloadMetricByKey(payloadPlotState.size);
+  const selected = selectedPayloadItem();
+  const points = items
+    .map((payload) => ({
+      payload,
+      x: xMetric.value(payload),
+      y: yMetric.value(payload),
+      size: sizeMetric.value(payload)
+    }))
+    .filter(
+      (point): point is { payload: PayloadItem; x: number; y: number; size: number | null } =>
+        isFiniteNumber(point.x) && isFiniteNumber(point.y)
+    );
+
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+  if (points.length === 0) {
+    svg.innerHTML = `<text x="${width / 2}" y="${height / 2}" text-anchor="middle">Keine Nutzlastpunkte vorhanden</text>`;
+    legend.innerHTML = "";
+    return;
+  }
+
+  const xDomain = resolveAxisDomain("payloadScatter", "x", expandedDomain(points.map((point) => point.x)));
+  const yDomain = resolveAxisDomain("payloadScatter", "y", expandedDomain(points.map((point) => point.y)));
+  const sizeValues = points.map((point) => point.size).filter(isFiniteNumber);
+  const sizeDomain = expandedDomain(sizeValues.length > 0 ? sizeValues : [0, 1]);
+  const x = (value: number) =>
+    pad.left + ((value - xDomain[0]) / (xDomain[1] - xDomain[0])) * (width - pad.left - pad.right);
+  const y = (value: number) =>
+    height - pad.bottom - ((value - yDomain[0]) / (yDomain[1] - yDomain[0])) * (height - pad.top - pad.bottom);
+  const radius = (value: number | null) =>
+    isFiniteNumber(value) ? 5 + ((value - sizeDomain[0]) / (sizeDomain[1] - sizeDomain[0])) * 13 : 7;
+  const color = buildPayloadColorScale(payloadPlotState.color, items);
+
+  legend.innerHTML = `
+    <div class="legend-title">${escapeHtml(color.label)}</div>
+    ${color.legendHtml}
+    <div class="legend-note">Punktgroesse: ${escapeHtml(sizeMetric.label)}</div>
+  `;
+
+  svg.innerHTML = `
+    <rect x="0" y="0" width="${width}" height="${height}" class="chart-bg"></rect>
+    ${chartGridTicks(
+      xDomain,
+      yDomain,
+      x,
+      y,
+      width,
+      height,
+      pad,
+      (value) => payloadFormatMetricValue(xMetric, value),
+      (value) => payloadFormatMetricValue(yMetric, value)
+    )}
+    <line x1="${pad.left}" y1="${height - pad.bottom}" x2="${width - pad.right}" y2="${height - pad.bottom}" class="axis"></line>
+    <line x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${height - pad.bottom}" class="axis"></line>
+    ${axisLabel(width / 2 - 40, height - 18, `${xMetric.label} [${xMetric.unit}]`)}
+    ${axisLabel(18, pad.top + 12, `${yMetric.label} [${yMetric.unit}]`)}
+    ${points
+      .map((point) => {
+        const isSelected = selected?.id === point.payload.id;
+        return `
+          <circle
+            cx="${x(point.x)}"
+            cy="${y(point.y)}"
+            r="${radius(point.size)}"
+            class="payload-point${isSelected ? " selected" : ""}"
+            fill="${color.colorFor(point.payload)}"
+          >
+            <title>${escapeHtml(payloadTooltip(point.payload))}</title>
+          </circle>
+        `;
+      })
+      .join("")}
+  `;
+}
+
+function renderPayloadSelectedDetail(container: HTMLDivElement): void {
+  const payload = selectedPayloadItem();
+  if (!payload) {
+    container.innerHTML = `<p class="empty">Keine Nutzlast ausgewaehlt.</p>`;
+    return;
+  }
+
+  const maxMass = Math.max(...payloadCatalog.items.map((item) => item.massKg), 1);
+  const maxLength = Math.max(...payloadCatalog.items.map((item) => item.lengthMm ?? 0), 1);
+  const maxFill = Math.max(...payloadCatalog.items.map((item) => item.explosiveFillKg ?? 0), 1);
+
+  container.innerHTML = `
+    <article class="payload-detail-card">
+      <div class="model-title">
+        <span class="swatch" style="background: ${payloadCategoryColor(payload.category)}"></span>
+        <strong>${escapeHtml(payload.name)}</strong>
+      </div>
+      <div class="tag-row">
+        <span class="tag">${escapeHtml(payloadCategoryLabel(payload.category))}</span>
+        <span class="tag">${escapeHtml(payloadEffectLabel(payload.effectMechanism))}</span>
+        <span class="tag">${escapeHtml(payloadQualityLabel(payload.dataQuality))}</span>
+      </div>
+      ${valueGrid([
+        ["Masse", `${formatNumber(payload.massKg, 3)} kg`],
+        ["Massebasis", payload.massBasis],
+        ["Abmessungen", payloadDimensions(payload)],
+        ["Kaliber", formatOptionalNumber(payload.caliberMm, 0, "mm")],
+        ["Fuellmasse", formatOptionalNumber(payload.explosiveFillKg, 3, "kg")],
+        ["Fuellanteil", formatPayloadMetricValue("fillMassFraction", payload)],
+        ["Zuenderklasse", payload.fuzeFunctionClass],
+        ["Range-Derivat", payload.derivedFromRange ? "ja" : "nein"]
+      ])}
+      <div class="model-bars">
+        <span>Masse ${miniBar(payload.massKg, maxMass, "var(--accent)")}</span>
+        <span>Laenge ${miniBar(payload.lengthMm ?? 0, maxLength, "var(--info)")}</span>
+        <span>Fuellmasse ${miniBar(payload.explosiveFillKg ?? 0, maxFill, "var(--danger)")}</span>
+      </div>
+      ${
+        payload.derivationNote
+          ? `<p class="payload-note">${escapeHtml(payload.derivationNote)}</p>`
+          : ""
+      }
+      <div class="payload-source-list">
+        <strong>Quellen</strong>
+        ${payloadSourceLinks(payload)}
+      </div>
+      <p class="payload-note">${escapeHtml(payloadCatalog.metadata.purpose)}</p>
+    </article>
+  `;
+}
+
+function renderPayloadTable(container: HTMLDivElement, items: PayloadItem[]): void {
+  const selected = selectedPayloadItem();
+  const sorted = [...items].sort((a, b) => a.massKg - b.massKg || a.name.localeCompare(b.name));
+
+  if (sorted.length === 0) {
+    container.innerHTML = `<p class="empty">Keine Katalogobjekte passen zu den aktuellen Filtern.</p>`;
+    return;
+  }
+
+  container.innerHTML = `
+    <table class="payload-table">
+      <thead>
+        <tr>
+          <th>Objekt</th>
+          <th>Kategorie</th>
+          <th>Masse</th>
+          <th>Abmessungen</th>
+          <th>Wirkklasse</th>
+          <th>Fuellmasse</th>
+          <th>Qualitaet</th>
+          <th>Quelle</th>
+          <th>Aktion</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${sorted
+          .map((payload) => {
+            const isSelected = selected?.id === payload.id;
+            return `
+              <tr class="${isSelected ? "selected-row" : ""}">
+                <td>${escapeHtml(payload.name)}<br><small>${escapeHtml(payload.id)}</small></td>
+                <td>${escapeHtml(payloadCategoryLabel(payload.category))}</td>
+                <td>${formatNumber(payload.massKg, 3)} kg</td>
+                <td>${escapeHtml(payloadDimensions(payload))}</td>
+                <td>${escapeHtml(payloadEffectLabel(payload.effectMechanism))}</td>
+                <td>${escapeHtml(formatOptionalNumber(payload.explosiveFillKg, 3, "kg"))}</td>
+                <td>${escapeHtml(payloadQualityLabel(payload.dataQuality))}</td>
+                <td>${payloadSourceLinks(payload, 1)}</td>
+                <td>
+                  <button
+                    type="button"
+                    class="${isSelected ? "secondary" : ""} compact-button"
+                    data-payload-select="${escapeHtml(payload.id)}"
+                  >${isSelected ? "Ausgewaehlt" : "Auswaehlen"}</button>
+                </td>
+              </tr>
+            `;
+          })
+          .join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+function payloadMissionSummary(): string {
+  const payload = selectedPayloadItem();
+
+  return `
+    <div class="field full payload-field">
+      <span>Nutzlast</span>
+      <div class="payload-field-card">
+        <div>
+          <strong id="payload-summary-name">${escapeHtml(payload?.name ?? "Keine Nutzlast")}</strong>
+          <small id="payload-summary-category">${
+            payload ? escapeHtml(`${payloadCategoryLabel(payload.category)} / ${payloadEffectLabel(payload.effectMechanism)}`) : "-"
+          }</small>
+          <small id="payload-summary-mass">${payload ? `${formatNumber(payload.massKg, 3)} kg` : "-"}</small>
+        </div>
+        <button type="button" class="secondary compact-button" data-open-tab="payload">Auswaehlen</button>
+      </div>
+    </div>
+  `;
+}
+
+function updatePayloadFilterFromControl(control: HTMLInputElement | HTMLSelectElement): void {
+  const field = control.dataset.payloadFilter as keyof PayloadFilterState | undefined;
+  if (!field) {
+    return;
+  }
+
+  if (field === "maxMassKg") {
+    payloadFilterState = {
+      ...payloadFilterState,
+      maxMassKg: parseAxisInput(control.value)
+    };
+    return;
+  }
+
+  payloadFilterState = {
+    ...payloadFilterState,
+    [field]: control.value
+  };
+}
+
+function selectPayload(id: string | undefined): void {
+  const payload = id ? payloadCatalog.items.find((item) => item.id === id) : undefined;
+  if (!payload) {
+    return;
+  }
+
+  mission = {
+    ...mission,
+    selectedPayloadId: payload.id,
+    payloadKg: payload.massKg
+  };
+  activeTab = "payload";
+}
+
+function selectedPayloadItem(): PayloadItem | null {
+  const explicit = payloadCatalog.items.find((item) => item.id === mission.selectedPayloadId);
+  if (explicit) {
+    return explicit;
+  }
+
+  return payloadCatalog.items.reduce<PayloadItem | null>((best, item) => {
+    if (!best) {
+      return item;
+    }
+    return Math.abs(item.massKg - mission.payloadKg) < Math.abs(best.massKg - mission.payloadKg) ? item : best;
+  }, null);
+}
+
+function filteredPayloadItems(): PayloadItem[] {
+  const query = payloadFilterState.query.trim().toLowerCase();
+
+  return payloadCatalog.items.filter((payload) => {
+    const matchesQuery =
+      query === "" ||
+      [
+        payload.id,
+        payload.name,
+        payload.category,
+        payload.effectMechanism,
+        payload.fuzeFunctionClass,
+        payload.massBasis
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(query);
+    const matchesCategory =
+      payloadFilterState.category === "all" || payload.category === payloadFilterState.category;
+    const matchesEffect =
+      payloadFilterState.effectMechanism === "all" || payload.effectMechanism === payloadFilterState.effectMechanism;
+    const matchesQuality =
+      payloadFilterState.dataQuality === "all" || payload.dataQuality === payloadFilterState.dataQuality;
+    const matchesMass = payloadFilterState.maxMassKg === null || payload.massKg <= payloadFilterState.maxMassKg;
+
+    return matchesQuery && matchesCategory && matchesEffect && matchesQuality && matchesMass;
+  });
+}
+
+function payloadFilterSelect(
+  field: "category" | "effectMechanism" | "dataQuality",
+  label: string,
+  value: string,
+  options: { value: string; label: string }[]
+): string {
+  return `
+    <label class="field">
+      <span>${escapeHtml(label)}</span>
+      <select data-payload-filter="${field}">
+        ${options
+          .map(
+            (option) =>
+              `<option value="${escapeHtml(option.value)}" ${option.value === value ? "selected" : ""}>${escapeHtml(
+                option.label
+              )}</option>`
+          )
+          .join("")}
+      </select>
+    </label>
+  `;
+}
+
+function payloadPlotSelect<T extends string>(
+  field: keyof PayloadPlotState,
+  label: string,
+  value: T,
+  options: { value: T; label: string }[]
+): string {
+  return `
+    <label class="field">
+      <span>${escapeHtml(label)}</span>
+      <select data-payload-plot="${field}">
+        ${options
+          .map(
+            (option) =>
+              `<option value="${escapeHtml(option.value)}" ${option.value === value ? "selected" : ""}>${escapeHtml(
+                option.label
+              )}</option>`
+          )
+          .join("")}
+      </select>
+    </label>
+  `;
+}
+
+function payloadCategoryOptions(): { value: string; label: string }[] {
+  return [
+    { value: "all", label: "Alle" },
+    ...uniqueStrings(payloadCatalog.items.map((payload) => payload.category)).map((category) => ({
+      value: category,
+      label: payloadCategoryLabel(category)
+    }))
+  ];
+}
+
+function payloadEffectOptions(): { value: string; label: string }[] {
+  return [
+    { value: "all", label: "Alle" },
+    ...uniqueStrings(payloadCatalog.items.map((payload) => payload.effectMechanism)).map((effect) => ({
+      value: effect,
+      label: payloadEffectLabel(effect)
+    }))
+  ];
+}
+
+function payloadQualityOptions(): { value: string; label: string }[] {
+  return [
+    { value: "all", label: "Alle" },
+    ...uniqueStrings(payloadCatalog.items.map((payload) => payload.dataQuality)).map((quality) => ({
+      value: quality,
+      label: payloadQualityLabel(quality)
+    }))
+  ];
+}
+
+function payloadMetricOptions(): { value: PayloadPlotMetricKey; label: string }[] {
+  return PAYLOAD_PLOT_METRICS.map((metric) => ({
+    value: metric.key,
+    label: metric.label
+  }));
+}
+
+function payloadColorOptions(): { value: PayloadColorMode; label: string }[] {
+  return [
+    { value: "category", label: "Kategorie" },
+    { value: "effectMechanism", label: "Wirkklasse" },
+    { value: "dataQuality", label: "Datenqualitaet" },
+    ...PAYLOAD_PLOT_METRICS.map((metric) => ({
+      value: metric.key,
+      label: metric.label
+    }))
+  ];
+}
+
+function payloadMetricByKey(key: PayloadPlotMetricKey): PayloadPlotMetric {
+  const metric = PAYLOAD_PLOT_METRICS.find((item) => item.key === key);
+  if (!metric) {
+    throw new Error(`Unbekannte Nutzlastplot-Metrik: ${key}`);
+  }
+  return metric;
+}
+
+function isPayloadMetricKey(value: PayloadColorMode): value is PayloadPlotMetricKey {
+  return PAYLOAD_PLOT_METRICS.some((metric) => metric.key === value);
+}
+
+function buildPayloadColorScale(
+  mode: PayloadColorMode,
+  items: PayloadItem[]
+): { label: string; colorFor: (payload: PayloadItem) => string; legendHtml: string } {
+  if (isPayloadMetricKey(mode)) {
+    const metric = payloadMetricByKey(mode);
+    const values = items.map((payload) => metric.value(payload)).filter(isFiniteNumber);
+    const domain = expandedDomain(values.length > 0 ? values : [0, 1]);
+
+    return {
+      label: metric.label,
+      colorFor: (payload) => {
+        const value = metric.value(payload);
+        return isFiniteNumber(value) ? interpolateColor((value - domain[0]) / (domain[1] - domain[0])) : "#667085";
+      },
+      legendHtml: `
+        <div class="numeric-legend">
+          <span style="background: ${interpolateColor(0)}"></span>
+          <span style="background: ${interpolateColor(0.5)}"></span>
+          <span style="background: ${interpolateColor(1)}"></span>
+        </div>
+        <div class="legend-range">
+          <small>${payloadFormatMetricValue(metric, domain[0])}</small>
+          <small>${payloadFormatMetricValue(metric, domain[1])}</small>
+        </div>
+      `
+    };
+  }
+
+  const labelByMode: Record<Exclude<PayloadColorMode, PayloadPlotMetricKey>, string> = {
+    category: "Kategorie",
+    effectMechanism: "Wirkklasse",
+    dataQuality: "Datenqualitaet"
+  };
+  const values = uniqueStrings(items.map((payload) => payloadCategoryValue(payload, mode)));
+  const palette = ["#1f7a5a", "#2f66b3", "#b83a48", "#9a6b10", "#7c3aed", "#0f766e", "#b45309"];
+  const colorMap = new Map(values.map((value, index) => [value, palette[index % palette.length]]));
+
+  return {
+    label: labelByMode[mode],
+    colorFor: (payload) => colorMap.get(payloadCategoryValue(payload, mode)) ?? "#667085",
+    legendHtml: values
+      .map(
+        (value) => `
+          <span class="legend-item">
+            <i style="background: ${colorMap.get(value)}"></i>${escapeHtml(value)}
+          </span>
+        `
+      )
+      .join("")
+  };
+}
+
+function payloadCategoryValue(payload: PayloadItem, mode: PayloadColorMode): string {
+  if (mode === "category") {
+    return payloadCategoryLabel(payload.category);
+  }
+  if (mode === "effectMechanism") {
+    return payloadEffectLabel(payload.effectMechanism);
+  }
+  if (mode === "dataQuality") {
+    return payloadQualityLabel(payload.dataQuality);
+  }
+  const value = payloadMetricByKey(mode).value(payload);
+  return value === null ? "nicht berechenbar" : payloadFormatMetricValue(payloadMetricByKey(mode), value);
+}
+
+function payloadTooltip(payload: PayloadItem): string {
+  return [
+    payload.name,
+    `Masse: ${formatNumber(payload.massKg, 3)} kg`,
+    `Abmessungen: ${payloadDimensions(payload)}`,
+    `Wirkklasse: ${payloadEffectLabel(payload.effectMechanism)}`,
+    `Datenqualitaet: ${payloadQualityLabel(payload.dataQuality)}`
+  ].join("\n");
+}
+
+function payloadDimensions(payload: PayloadItem): string {
+  const parts = [
+    payload.lengthMm === null ? null : `L ${formatNumber(payload.lengthMm, 0)} mm`,
+    payload.diameterMm === null ? null : `D ${formatNumber(payload.diameterMm, 0)} mm`,
+    payload.widthMm === null ? null : `B ${formatNumber(payload.widthMm, 0)} mm`,
+    payload.heightMm === null ? null : `H ${formatNumber(payload.heightMm, 0)} mm`
+  ].filter((part): part is string => part !== null);
+
+  return parts.length > 0 ? parts.join(" / ") : "-";
+}
+
+function payloadSourceLinks(payload: PayloadItem, limit = 4): string {
+  const links = payload.sourceRefs
+    .slice(0, limit)
+    .map((ref) => {
+      const source = payloadCatalog.sources[ref];
+      return source ? sourceLink(source.name, source.url) : escapeHtml(ref);
+    });
+
+  return links.length > 0 ? links.join("<br>") : "-";
+}
+
+function payloadCategoryLabel(value: string): string {
+  return prettifyToken(value);
+}
+
+function payloadEffectLabel(value: string): string {
+  return payloadCatalog.effectMechanismLegend[value] ?? prettifyToken(value);
+}
+
+function payloadQualityLabel(value: string): string {
+  if (value === "high") {
+    return "hoch";
+  }
+  if (value === "medium") {
+    return "mittel";
+  }
+  if (value === "low") {
+    return "niedrig";
+  }
+  return prettifyToken(value);
+}
+
+function payloadCategoryColor(category: string): string {
+  const categories = uniqueStrings(payloadCatalog.items.map((payload) => payload.category));
+  const palette = ["#1f7a5a", "#2f66b3", "#b83a48", "#9a6b10", "#7c3aed", "#0f766e", "#b45309"];
+  const index = Math.max(0, categories.indexOf(category));
+  return palette[index % palette.length];
+}
+
+function payloadFormatMetricValue(metric: PayloadPlotMetric, value: number): string {
+  if (metric.unit === "kg") {
+    return `${formatNumber(value, value >= 10 ? 1 : 3)} kg`;
+  }
+  if (metric.unit === "mm") {
+    return `${formatNumber(value, 0)} mm`;
+  }
+  if (metric.unit === "%") {
+    return `${formatNumber(value, 1)} %`;
+  }
+  return formatNumber(value, 2);
+}
+
+function formatPayloadMetricValue(key: PayloadPlotMetricKey, payload: PayloadItem): string {
+  const metric = payloadMetricByKey(key);
+  const value = metric.value(payload);
+  return value === null ? "-" : payloadFormatMetricValue(metric, value);
+}
+
+function formatOptionalNumber(value: number | null | undefined, digits: number, unit: string): string {
+  return isFiniteNumber(value) ? `${formatNumber(value, digits)} ${unit}` : "-";
+}
+
+function prettifyToken(value: string): string {
+  return value
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return Array.from(new Set(values)).sort((a, b) => prettifyToken(a).localeCompare(prettifyToken(b), "de"));
 }
 
 function renderSourceExplorer(): void {
@@ -2354,6 +3241,7 @@ function renderValidation(currentReport: OptimizationReport, best: OptimizationC
     Math.max(1, currentReport.gliderDesignSpace.feasibleCount);
   const validShare = totalCombinations > 0 ? currentReport.candidates.length / totalCombinations : 0;
   const dz = Math.max(1, mission.targetAltitudeM / INTEGRATION_STEPS);
+  const selectedPayload = selectedPayloadItem();
   const checks = buildValidationChecks(currentReport, best, totalCombinations, dz);
   const state = checks.some((check) => check.state === "fail")
     ? "Problem"
@@ -2383,6 +3271,10 @@ function renderValidation(currentReport: OptimizationReport, best: OptimizationC
       ["gueltige Kombinationen", `${currentReport.candidates.length}`],
       ["gueltiger Anteil", `${formatNumber(validShare * 100, 1)} %`],
       ["abgelehnte Kombinationen", `${currentReport.rejected.length}`],
+      [
+        "Nutzlastobjekt",
+        selectedPayload ? `${selectedPayload.name} (${formatNumber(selectedPayload.massKg, 3)} kg)` : "-"
+      ],
       ["Integrationsschritt", `${formatNumber(dz, 1)} m`],
       ["Windbetrag", `${formatNumber(Math.hypot(mission.tailwindMps, mission.crosswindMps), 1)} m/s`],
       ["Gleitreichweite", `${formatNumber(mission.glideRangeRequiredM / 1000, 1)} km`],
@@ -2407,7 +3299,7 @@ function renderValidation(currentReport: OptimizationReport, best: OptimizationC
       <li>Landeellipse und Luftraumfreigabe sind noch nicht modelliert.</li>
       <li>Ballonelastizitaet, Alterung, Fertigungstoleranzen und Feuchte fehlen.</li>
       <li>Gas- und Umgebungstemperatur werden gleichgesetzt.</li>
-      <li>Fallschirm, Nutzlasttraeger, Tracker und Startprozedur sind nur ueber Riggingmasse angenaehert.</li>
+      <li>Fallschirm, Nutzlasttraeger, Tracker und Startprozedur sind nur ueber einen Rigginganteil der Startmasse angenaehert.</li>
       <li>Gaspreise sind oeffentliche Preisfits oder Engineering Estimates und muessen vor Beschaffung durch Lieferantenangebote bestaetigt werden.</li>
     </ul>
     <div class="rejection-box">
@@ -2430,6 +3322,7 @@ function buildValidationChecks(
   totalCombinations: number,
   dz: number
 ): { label: string; state: CheckState; evidence: string }[] {
+  const selectedPayload = selectedPayloadItem();
   const checks: { label: string; state: CheckState; evidence: string }[] = [
     {
       label: "Katalogvollstaendigkeit",
@@ -2442,6 +3335,13 @@ function buildValidationChecks(
           ? "ok"
           : "fail",
       evidence: `${catalog.gases.length} Gase, ${catalog.materials.length} Materialien, ${catalog.balloons.length} Ballons, ${catalog.buildClasses.length} Bauklassen, ${catalog.atmospheres.length} Atmosphaeren.`
+    },
+    {
+      label: "Nutzlastauswahl",
+      state: selectedPayload ? "ok" : "fail",
+      evidence: selectedPayload
+        ? `${selectedPayload.name}, ${formatNumber(selectedPayload.massKg, 3)} kg aus ${payloadCatalog.items.length} Katalogobjekten.`
+        : "Kein Katalogobjekt ausgewaehlt."
     },
     {
       label: "Suchraum",
@@ -2510,14 +3410,6 @@ function buildValidationChecks(
       label: "Machbares Setup",
       state: "ok",
       evidence: `${best.balloonName} / ${best.materialName} / ${best.gasName} ist gueltig.`
-    },
-    {
-      label: "Aufstiegszeit",
-      state: best.simulation.elapsedSeconds <= mission.maxDurationMin * 60 ? "ok" : "fail",
-      evidence: `${formatNumber(best.simulation.elapsedSeconds / 60, 1)} min von ${formatNumber(
-        mission.maxDurationMin,
-        1
-      )} min erlaubt.`
     },
     {
       label: "Gesamtzeit",
@@ -2700,6 +3592,33 @@ function numberField(
     <label class="field">
       <span>${label}</span>
       <input data-field="${String(id)}" type="number" min="${min}" max="${max}" step="${step}" value="${value}" />
+      <small>${unit}</small>
+    </label>
+  `;
+}
+
+function scaledNumberField(
+  id: keyof MissionParameters,
+  label: string,
+  value: number,
+  unit: string,
+  min: number,
+  max: number,
+  step: number,
+  scale: number
+): string {
+  return `
+    <label class="field">
+      <span>${label}</span>
+      <input
+        data-field="${String(id)}"
+        data-scale="${scale}"
+        type="number"
+        min="${min}"
+        max="${max}"
+        step="${step}"
+        value="${value / scale}"
+      />
       <small>${unit}</small>
     </label>
   `;
@@ -2902,6 +3821,31 @@ function renderGliderProfileControls(metric: GliderProfileMetricDefinition): voi
       <small>-</small>
     </label>
     ${plotAxisControlsHtml("gliderProfile", "Hoehe [m]", metric.axisLabel, "Achsen")}
+  `;
+}
+
+function renderDesignSpaceControls(): void {
+  const container = document.querySelector<HTMLDivElement>("#design-space-plot-controls");
+  if (!container) {
+    return;
+  }
+
+  container.innerHTML = `
+    <label class="field plot-metric-field">
+      <span>Heatmap</span>
+      <select data-heatmap-metric>
+        ${heatmapMetricOptions()
+          .map(
+            ([value, label]) =>
+              `<option value="${value}" ${value === mission.gliderHeatmapMetric ? "selected" : ""}>${escapeHtml(
+                label
+              )}</option>`
+          )
+          .join("")}
+      </select>
+      <small>-</small>
+    </label>
+    ${plotAxisControlsHtml("designSpace", "Fluegelflaeche S [m2]", "Streckung AR [-]", "Achsen")}
   `;
 }
 
@@ -3168,6 +4112,18 @@ function designSpaceMetricLabel(metric: MissionParameters["gliderHeatmapMetric"]
     return "Re min";
   }
   return "Feasibility";
+}
+
+function heatmapMetricOptions(): [MissionParameters["gliderHeatmapMetric"], string][] {
+  return [
+    ["feasibility", "Feasibility"],
+    ["totalCost", "Gesamtkosten"],
+    ["gliderCost", "Gliderkosten"],
+    ["range", "Reichweite"],
+    ["time", "Zeit"],
+    ["mach", "Mach max"],
+    ["reynolds", "Re min"]
+  ];
 }
 
 function buildClassName(id: string): string {

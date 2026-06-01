@@ -130,10 +130,42 @@ h2 {
   white-space: nowrap;
 }
 
+.mission-form {
+  display: grid;
+  gap: 14px;
+}
+
 .control-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+}
+
+.mission-group {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfcfd;
+  margin: 0;
+  padding: 12px;
+}
+
+.mission-group legend {
+  display: grid;
+  gap: 3px;
+  max-width: 100%;
+  padding: 0 6px;
+}
+
+.mission-group legend strong {
+  color: var(--text);
+  font-size: 0.86rem;
+}
+
+.mission-group legend span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
 }
 
 .field {
@@ -171,6 +203,87 @@ h2 {
   color: var(--muted);
 }
 
+.plot-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin: -4px 0 12px;
+}
+
+.axis-control-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfcfd;
+  padding: 10px;
+}
+
+.axis-control-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+
+.axis-control-head strong {
+  color: var(--muted);
+  font-size: 0.74rem;
+  text-transform: uppercase;
+}
+
+.axis-control-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.axis-field {
+  grid-template-columns: 1fr;
+  gap: 5px;
+}
+
+.axis-field span {
+  font-size: 0.7rem;
+}
+
+.axis-field input {
+  height: 34px;
+}
+
+.plot-metric-field {
+  max-width: 260px;
+}
+
+.compact-button {
+  min-height: 30px;
+  padding: 0 10px;
+}
+
+.payload-field-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  padding: 10px;
+}
+
+.payload-field-card strong,
+.payload-field-card small {
+  display: block;
+}
+
+.payload-field-card strong {
+  overflow-wrap: anywhere;
+}
+
+.payload-field-card small {
+  color: var(--muted);
+  margin-top: 2px;
+}
+
 .selector-block {
   margin-top: 22px;
 }
@@ -204,7 +317,7 @@ h2 {
 
 .tabs {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 8px;
   padding: 6px;
   border: 1px solid var(--line);
@@ -265,6 +378,7 @@ h2 {
 
 .chart-panel,
 .model-panel,
+.payload-panel,
 .source-panel,
 .split .panel {
   padding: 18px;
@@ -502,12 +616,34 @@ h2 {
   stroke-width: 2.4;
 }
 
+.profile-tas {
+  stroke: var(--accent);
+}
+
 .profile-mach {
   stroke: var(--warning);
 }
 
 .profile-re {
   stroke: var(--danger);
+}
+
+.profile-q {
+  stroke: var(--info);
+}
+
+.profile-e {
+  stroke: #7c3aed;
+}
+
+.plot-point {
+  fill: white;
+  stroke: var(--info);
+  stroke-width: 1.6;
+}
+
+.glide-point {
+  stroke: var(--accent);
 }
 
 .heat-cell {
@@ -534,6 +670,92 @@ h2 {
   stroke-width: 1.4;
 }
 
+.payload-controls {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.payload-control-group {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.payload-control-group:first-child {
+  grid-template-columns: minmax(180px, 1.4fr) repeat(4, minmax(120px, 1fr));
+}
+
+.payload-control-group .field,
+.payload-controls .axis-field {
+  grid-template-columns: 1fr;
+}
+
+.payload-plot-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 240px);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.payload-chart-wrap {
+  min-height: 430px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fbfcfd;
+}
+
+#payload-scatter-chart {
+  display: block;
+  width: 100%;
+  height: 430px;
+}
+
+.payload-point {
+  stroke: white;
+  stroke-width: 2;
+  fill-opacity: 0.88;
+}
+
+.payload-point.selected {
+  stroke: #111827;
+  stroke-width: 4;
+}
+
+.payload-detail-card {
+  display: grid;
+  gap: 10px;
+}
+
+.payload-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.payload-source-list {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.payload-source-list strong {
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+}
+
+.payload-table .selected-row {
+  background: #eef7f3;
+}
+
+.payload-table button {
+  white-space: nowrap;
+}
+
 .source-controls {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -543,6 +765,10 @@ h2 {
 
 .source-controls .field {
   grid-template-columns: 1fr;
+}
+
+.source-controls .axis-control-card {
+  grid-column: 1 / -1;
 }
 
 .source-plot-layout {
@@ -830,12 +1056,17 @@ td small {
   .metric-strip,
   .formula-grid,
   .model-card-grid,
+  .axis-control-grid,
+  .payload-control-group,
+  .payload-control-group:first-child,
+  .payload-plot-layout,
   .source-controls,
   .source-card-grid,
   .source-plot-layout {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .payload-plot-layout,
   .source-plot-layout {
     grid-template-columns: 1fr;
   }
@@ -847,10 +1078,14 @@ td small {
   }
 
   .control-grid,
+  .axis-control-grid,
   .kpi-grid,
   .metric-strip,
   .formula-grid,
   .model-card-grid,
+  .payload-control-group,
+  .payload-control-group:first-child,
+  .payload-plot-layout,
   .source-controls,
   .source-card-grid,
   .value-grid,

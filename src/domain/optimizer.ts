@@ -1,6 +1,6 @@
 import { sampleAtmosphere } from "./atmosphere";
 import { buildGliderDesignSpace } from "./glider";
-import { materializeBalloon, simulateFlight, sphereVolumeFromDiameter } from "./physics";
+import { massWithRigging, materializeBalloon, simulateFlight, sphereVolumeFromDiameter } from "./physics";
 import type {
   AtmosphereModel,
   BalloonMaterialModel,
@@ -95,7 +95,7 @@ function optimizeCombination(
     mission.targetAltitudeM
   );
   const maxVolumeM3 = Math.min(launchLimitM3, burstLimitM3);
-  const carriedPayloadKg = mission.riggingMassKg + gliderDesign.mass.launchMassKg;
+  const carriedPayloadKg = massWithRigging(gliderDesign.mass.launchMassKg, mission.riggingMassPct);
   const label = `${balloon.name} / ${material.name} / ${gas.name} / ${gliderDesign.id}`;
 
   if (maxVolumeM3 <= minVolumeM3) {

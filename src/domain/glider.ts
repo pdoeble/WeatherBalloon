@@ -23,6 +23,27 @@ const WING_THICKNESS_EXPONENT = 0.8;
 const WING_LOAD_EXPONENT = 0.3;
 const MASS_ITERATIONS_MAX = 40;
 const MASS_REL_TOL = 1e-4;
+const ACTIVATION_SEARCH_STEPS = 40;
+
+interface GlideProfileSimulation {
+  glideActivationAltitudeM: number;
+  transitionSinkRateMps: number;
+  transitionSeconds: number;
+  transitionDownrangeM: number;
+  transitionCrossrangeM: number;
+  elapsedSeconds: number;
+  airRangeM: number;
+  groundRangeM: number;
+  lateralDriftM: number;
+  maxMach: number;
+  minReynolds: number;
+  maxDynamicPressurePa: number;
+  minTrueAirspeedMps: number;
+  maxTrueAirspeedMps: number;
+  hardFailures: string[];
+  warnings: string[];
+  trajectory: GlideTrajectoryPoint[];
+}
 
 export function buildGliderDesignSpace(
   mission: MissionParameters,
@@ -88,21 +109,121 @@ export function evaluateGliderDesign(
 ): GliderDesignResult {
   const hardFailures: string[] = [];
   const warnings: string[] = [];
-  const trajectory: GlideTrajectoryPoint[] = [];
   const geometry = computeGliderGeometry(design);
   const aerodynamics = computeGliderAerodynamics(design, buildClass);
   const mass = computeGliderMass(design, buildClass, mission.payloadKg);
   const cost = computeGliderCost(mass, design, buildClass);
   const releaseAltitudeM = Math.max(mission.targetAltitudeM, mission.glideEndAltitudeM);
   const endAltitudeM = Math.max(0, Math.min(mission.glideEndAltitudeM, releaseAltitudeM));
-  const glideStartAltitudeM =
-    mission.missionMode === "delayed_glide"
-      ? Math.max(endAltitudeM, Math.min(releaseAltitudeM, mission.glideActivationAltitudeM))
-      : releaseAltitudeM;
+  const transitionSinkRateMps = computeTransitionSinkRateMps(mission, buildClass, atmosphere, releaseAltitudeM, endAltitudeM);
+
+  if (geometry.spanM > mission.gliderSpanMaxM) {
+    hardFailures.push(`SPAN_FAIL: b=${geometry.spanM.toFixed(2)} m > ${mission.gliderSpanMaxM.toFixed(2)} m.`);
+  }
+  if (design.aspectRatio > buildClass.aspectRatioMax) {
+    hardFailures.push(`AR_FAIL: AR=${design.aspectRatio.toFixed(1)} > ${buildClass.aspectRatioMax.toFixed(1)}.`);
+  }
+  if (design.thicknessRatio < buildClass.thicknessRatioMin) {
+    hardFailures.push(
+      `THICKNESS_FAIL: t/c=${design.thicknessRatio.toFixed(2)} < ${buildClass.thicknessRatioMin.toFixed(2)}.`
+    );
+  }
+  if (aerodynamics.bestLiftCoefficient > buildClass.clMax / STALL_SAFETY_FACTOR) {
+    warnings.push("CL_BEST_WARN: CL_best liegt ueber der Stallreserve; Trajektorie nutzt einen schnelleren CL.");
+  }
+
+  const profiles = activationAltitudeCandidates(mission, releaseAltitudeM, endAltitudeM).map((glideActivationAltitudeM) =>
+    simulateGlideProfile({
+      mission,
+      atmosphere,
+      buildClass,
+      geometry,
+      aerodynamics,
+      mass,
+      releaseAltitudeM,
+      endAltitudeM,
+      glideActivationAltitudeM,
+      transitionSinkRateMps
+    })
+  );
+  const selectedProfile = selectBestGlideProfile(profiles);
+
+  hardFailures.push(...selectedProfile.hardFailures);
+  warnings.push(...selectedProfile.warnings);
+
+  const status = hardFailures.length > 0 ? "red" : warnings.length > 0 ? "yellow" : "green";
+  const dominantIssue = hardFailures[0] ?? warnings[0] ?? "OK";
+  const id = `${buildClass.id}:S${design.wingAreaM2.toFixed(3)}:AR${design.aspectRatio.toFixed(3)}`;
+
+  return {
+    id,
+    feasible: hardFailures.length === 0,
+    reasons: unique(hardFailures),
+    hardFailures: unique(hardFailures),
+    warnings: unique(warnings),
+    status,
+    dominantIssue,
+    buildClass,
+    design,
+    releaseAltitudeM,
+    glideActivationAltitudeM: selectedProfile.glideActivationAltitudeM,
+    releaseElapsedSeconds: 0,
+    releaseDownrangeM: 0,
+    releaseCrossrangeM: 0,
+    requiredRangeM: mission.glideRangeRequiredM,
+    requiredEndAltitudeM: endAltitudeM,
+    descentSeconds: selectedProfile.elapsedSeconds,
+    totalElapsedSeconds: selectedProfile.elapsedSeconds,
+    airRangeM: selectedProfile.airRangeM,
+    groundRangeM: selectedProfile.groundRangeM,
+    rangeMarginM: selectedProfile.groundRangeM - mission.glideRangeRequiredM,
+    lateralDriftM: selectedProfile.lateralDriftM,
+    maxMach: selectedProfile.maxMach,
+    minReynolds: selectedProfile.minReynolds,
+    maxDynamicPressurePa: selectedProfile.maxDynamicPressurePa,
+    minTrueAirspeedMps: selectedProfile.minTrueAirspeedMps,
+    maxTrueAirspeedMps: selectedProfile.maxTrueAirspeedMps,
+    geometry,
+    aerodynamics,
+    mass,
+    cost,
+    transitionSinkRateMps: selectedProfile.transitionSinkRateMps,
+    transitionSeconds: selectedProfile.transitionSeconds,
+    transitionDownrangeM: selectedProfile.transitionDownrangeM,
+    transitionCrossrangeM: selectedProfile.transitionCrossrangeM,
+    trajectory: selectedProfile.trajectory
+  };
+}
+
+function simulateGlideProfile({
+  mission,
+  atmosphere,
+  buildClass,
+  geometry,
+  aerodynamics,
+  mass,
+  releaseAltitudeM,
+  endAltitudeM,
+  glideActivationAltitudeM,
+  transitionSinkRateMps
+}: {
+  mission: MissionParameters;
+  atmosphere: AtmosphereModel;
+  buildClass: BuildClassModel;
+  geometry: GliderGeometry;
+  aerodynamics: GliderAerodynamics;
+  mass: GliderMassBreakdown;
+  releaseAltitudeM: number;
+  endAltitudeM: number;
+  glideActivationAltitudeM: number;
+  transitionSinkRateMps: number;
+}): GlideProfileSimulation {
+  const hardFailures: string[] = [];
+  const warnings: string[] = [];
+  const trajectory: GlideTrajectoryPoint[] = [];
+  const glideStartAltitudeM = Math.max(endAltitudeM, Math.min(releaseAltitudeM, glideActivationAltitudeM));
   const transitionAltitudeM = Math.max(0, releaseAltitudeM - glideStartAltitudeM);
-  const transitionSinkRateMps = Math.max(0.1, mission.transitionSinkRateMps);
-  const transitionSeconds =
-    mission.missionMode === "delayed_glide" ? transitionAltitudeM / transitionSinkRateMps : 0;
+  const transitionSeconds = transitionAltitudeM > 0 ? transitionAltitudeM / Math.max(0.1, transitionSinkRateMps) : 0;
   const transitionDownrangeM = transitionSeconds * mission.tailwindMps;
   const transitionCrossrangeM = transitionSeconds * mission.crosswindMps;
   const totalDescentM = Math.max(1, glideStartAltitudeM - endAltitudeM);
@@ -120,6 +241,17 @@ export function evaluateGliderDesign(
   let maxTrueAirspeedMps = 0;
 
   if (transitionSeconds > 0) {
+    const startSample = sampleAtmosphere(atmosphere, releaseAltitudeM);
+    const endSample = sampleAtmosphere(atmosphere, glideStartAltitudeM);
+    const startMetrics = transitionMetrics(startSample, geometry, transitionSinkRateMps);
+    const endMetrics = transitionMetrics(endSample, geometry, transitionSinkRateMps);
+
+    maxMach = Math.max(maxMach, startMetrics.mach, endMetrics.mach);
+    minReynolds = Math.min(minReynolds, startMetrics.reynolds, endMetrics.reynolds);
+    maxDynamicPressurePa = Math.max(maxDynamicPressurePa, startMetrics.dynamicPressurePa, endMetrics.dynamicPressurePa);
+    minTrueAirspeedMps = Math.min(minTrueAirspeedMps, transitionSinkRateMps);
+    maxTrueAirspeedMps = Math.max(maxTrueAirspeedMps, transitionSinkRateMps);
+
     trajectory.push({
       altitudeM: releaseAltitudeM,
       elapsedSeconds: 0,
@@ -127,9 +259,9 @@ export function evaluateGliderDesign(
       phase: "transition",
       trueAirspeedMps: transitionSinkRateMps,
       groundSpeedMps: mission.tailwindMps,
-      mach: 0,
-      reynolds: 0,
-      dynamicPressurePa: 0,
+      mach: startMetrics.mach,
+      reynolds: startMetrics.reynolds,
+      dynamicPressurePa: startMetrics.dynamicPressurePa,
       liftCoefficient: 0,
       dragCoefficient: 0,
       glideRatio: 0,
@@ -144,9 +276,9 @@ export function evaluateGliderDesign(
       phase: "transition",
       trueAirspeedMps: transitionSinkRateMps,
       groundSpeedMps: mission.tailwindMps,
-      mach: 0,
-      reynolds: 0,
-      dynamicPressurePa: 0,
+      mach: endMetrics.mach,
+      reynolds: endMetrics.reynolds,
+      dynamicPressurePa: endMetrics.dynamicPressurePa,
       liftCoefficient: 0,
       dragCoefficient: 0,
       glideRatio: 0,
@@ -154,21 +286,6 @@ export function evaluateGliderDesign(
       groundRangeM,
       lateralDriftM
     });
-  }
-
-  if (geometry.spanM > mission.gliderSpanMaxM) {
-    hardFailures.push(`SPAN_FAIL: b=${geometry.spanM.toFixed(2)} m > ${mission.gliderSpanMaxM.toFixed(2)} m.`);
-  }
-  if (design.aspectRatio > buildClass.aspectRatioMax) {
-    hardFailures.push(`AR_FAIL: AR=${design.aspectRatio.toFixed(1)} > ${buildClass.aspectRatioMax.toFixed(1)}.`);
-  }
-  if (design.thicknessRatio < buildClass.thicknessRatioMin) {
-    hardFailures.push(
-      `THICKNESS_FAIL: t/c=${design.thicknessRatio.toFixed(2)} < ${buildClass.thicknessRatioMin.toFixed(2)}.`
-    );
-  }
-  if (aerodynamics.bestLiftCoefficient > buildClass.clMax / STALL_SAFETY_FACTOR) {
-    warnings.push("CL_BEST_WARN: CL_best liegt ueber der Stallreserve; Trajektorie nutzt einen schnelleren CL.");
   }
 
   for (let step = 0; step <= GLIDE_STEPS; step += 1) {
@@ -265,45 +382,84 @@ export function evaluateGliderDesign(
     warnings.push("MACH_MARGIN_WARN: Machzahl liegt im Bereich mit relevanten Kompressibilitaetseffekten.");
   }
 
-  const status = hardFailures.length > 0 ? "red" : warnings.length > 0 ? "yellow" : "green";
-  const dominantIssue = hardFailures[0] ?? warnings[0] ?? "OK";
-  const id = `${buildClass.id}:S${design.wingAreaM2.toFixed(3)}:AR${design.aspectRatio.toFixed(3)}`;
-
   return {
-    id,
-    feasible: hardFailures.length === 0,
-    reasons: unique(hardFailures),
-    hardFailures: unique(hardFailures),
-    warnings: unique(warnings),
-    status,
-    dominantIssue,
-    buildClass,
-    design,
-    releaseAltitudeM,
-    releaseElapsedSeconds: 0,
-    releaseDownrangeM: 0,
-    releaseCrossrangeM: 0,
-    requiredRangeM: mission.glideRangeRequiredM,
-    requiredEndAltitudeM: endAltitudeM,
-    descentSeconds: elapsedSeconds,
-    totalElapsedSeconds: elapsedSeconds,
+    glideActivationAltitudeM: glideStartAltitudeM,
+    transitionSinkRateMps,
+    transitionSeconds,
+    transitionDownrangeM,
+    transitionCrossrangeM,
+    elapsedSeconds,
     airRangeM,
     groundRangeM,
-    rangeMarginM: groundRangeM - mission.glideRangeRequiredM,
     lateralDriftM,
     maxMach,
     minReynolds,
     maxDynamicPressurePa,
     minTrueAirspeedMps,
     maxTrueAirspeedMps,
-    geometry,
-    aerodynamics,
-    mass,
-    cost,
-    transitionSeconds,
-    transitionDownrangeM,
-    transitionCrossrangeM,
+    hardFailures: unique(hardFailures),
+    warnings: unique(warnings),
     trajectory
+  };
+}
+
+function selectBestGlideProfile(profiles: GlideProfileSimulation[]): GlideProfileSimulation {
+  const feasible = profiles.filter((profile) => profile.hardFailures.length === 0);
+  const candidates = feasible.length > 0 ? feasible : profiles;
+
+  return [...candidates].sort((a, b) => {
+    if (a.hardFailures.length !== b.hardFailures.length) {
+      return a.hardFailures.length - b.hardFailures.length;
+    }
+    if (a.hardFailures.length > 0 && Math.abs(a.groundRangeM - b.groundRangeM) > 1e-6) {
+      return b.groundRangeM - a.groundRangeM;
+    }
+    return a.elapsedSeconds - b.elapsedSeconds || a.glideActivationAltitudeM - b.glideActivationAltitudeM;
+  })[0];
+}
+
+function activationAltitudeCandidates(
+  mission: MissionParameters,
+  releaseAltitudeM: number,
+  endAltitudeM: number
+): number[] {
+  if (mission.missionMode === "immediate_glide") {
+    return [releaseAltitudeM];
+  }
+
+  return linspace(endAltitudeM, releaseAltitudeM, ACTIVATION_SEARCH_STEPS);
+}
+
+function computeTransitionSinkRateMps(
+  mission: MissionParameters,
+  buildClass: BuildClassModel,
+  atmosphere: AtmosphereModel,
+  releaseAltitudeM: number,
+  endAltitudeM: number
+): number {
+  if (mission.missionMode === "immediate_glide") {
+    return 0;
+  }
+
+  const sampleAltitudeM = (releaseAltitudeM + endAltitudeM) / 2;
+  const sample = sampleAtmosphere(atmosphere, sampleAltitudeM);
+  const tasLimit = mission.vAirMaxMps > 0 ? mission.vAirMaxMps : Number.POSITIVE_INFINITY;
+  const machLimit = buildClass.machLimit * sample.speedOfSoundMps;
+  const qLimit = Math.sqrt((2 * buildClass.maxDynamicPressurePa) / Math.max(sample.densityKgM3, 1e-9));
+  const limit = Math.min(tasLimit, machLimit, qLimit);
+
+  return Math.max(5, limit * 0.85);
+}
+
+function transitionMetrics(
+  sample: ReturnType<typeof sampleAtmosphere>,
+  geometry: GliderGeometry,
+  transitionSinkRateMps: number
+): { mach: number; reynolds: number; dynamicPressurePa: number } {
+  return {
+    mach: transitionSinkRateMps / sample.speedOfSoundMps,
+    reynolds: (sample.densityKgM3 * transitionSinkRateMps * geometry.meanChordM) / sample.dynamicViscosityPaS,
+    dynamicPressurePa: 0.5 * sample.densityKgM3 * transitionSinkRateMps ** 2
   };
 }
 
@@ -441,6 +597,7 @@ function designPointFromResult(result: GliderDesignResult): DesignSpacePoint {
     spanM: result.geometry.spanM,
     meanChordM: result.geometry.meanChordM,
     bestGlideRatio: result.aerodynamics.bestGlideRatio,
+    glideActivationAltitudeM: result.glideActivationAltitudeM,
     groundRangeM: result.groundRangeM,
     flightTimeSeconds: result.descentSeconds,
     maxMach: result.maxMach,

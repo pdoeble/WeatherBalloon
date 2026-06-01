@@ -219,7 +219,7 @@ export interface MissionParameters {
   payloadKg: number;
   targetAltitudeM: number;
   maxDurationMin: number;
-  riggingMassKg: number;
+  riggingMassPct: number;
   safetyMarginPct: number;
   tailwindMps: number;
   crosswindMps: number;
@@ -339,6 +339,7 @@ export interface DesignSpacePoint {
   spanM: number;
   meanChordM: number;
   bestGlideRatio: number;
+  glideActivationAltitudeM: number;
   groundRangeM: number;
   flightTimeSeconds: number;
   maxMach: number;
@@ -404,6 +405,7 @@ export interface GliderDesignResult {
   buildClass: BuildClassModel;
   design: GliderDesignVariables;
   releaseAltitudeM: number;
+  glideActivationAltitudeM: number;
   releaseElapsedSeconds: number;
   releaseDownrangeM: number;
   releaseCrossrangeM: number;
@@ -424,6 +426,7 @@ export interface GliderDesignResult {
   aerodynamics: GliderAerodynamics;
   mass: GliderMassBreakdown;
   cost: GliderCostBreakdown;
+  transitionSinkRateMps: number;
   transitionSeconds: number;
   transitionDownrangeM: number;
   transitionCrossrangeM: number;

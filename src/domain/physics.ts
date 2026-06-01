@@ -235,6 +235,15 @@ export function getGasUiWarnings(gas: GasModel, quantityM3: number): string[] {
   return warnings;
 }
 
+export function riggingMassFromStartMass(baseMassKg: number, riggingMassPct: number): number {
+  const fraction = clamp(riggingMassPct / 100, 0, 0.95);
+  return (Math.max(0, baseMassKg) * fraction) / Math.max(1e-9, 1 - fraction);
+}
+
+export function massWithRigging(baseMassKg: number, riggingMassPct: number): number {
+  return Math.max(0, baseMassKg) + riggingMassFromStartMass(baseMassKg, riggingMassPct);
+}
+
 export function simulateFlight(input: SimulationInput): SimulationResult {
   const { mission, gas, balloon, atmosphere, launchVolumeM3 } = input;
   const reasons: string[] = [];
@@ -249,7 +258,7 @@ export function simulateFlight(input: SimulationInput): SimulationResult {
   if (launchVolumeM3 > maxLaunchVolumeM3) {
     reasons.push("Startfuellung ueber maximalem Startdurchmesser des Ballons.");
   }
-  const carriedPayloadKg = input.carriedPayloadKg ?? mission.payloadKg + mission.riggingMassKg;
+  const carriedPayloadKg = input.carriedPayloadKg ?? massWithRigging(mission.payloadKg, mission.riggingMassPct);
 
   if (carriedPayloadKg > balloon.ratedPayloadKg) {
     reasons.push(`Ballon-Nutzlastlimit: ${carriedPayloadKg.toFixed(2)} kg > ${balloon.ratedPayloadKg.toFixed(2)} kg.`);
@@ -322,15 +331,11 @@ export function simulateFlight(input: SimulationInput): SimulationResult {
 
   const averageAscentRateMps =
     elapsedSeconds > 0 ? mission.targetAltitudeM / elapsedSeconds : 0;
-  const maxDurationSeconds = mission.maxDurationMin * 60;
   const downrangeDriftM = mission.tailwindMps * elapsedSeconds;
   const crossrangeDriftM = mission.crosswindMps * elapsedSeconds;
   const horizontalDriftM = Math.hypot(downrangeDriftM, crossrangeDriftM);
   const horizontalWindMps = Math.hypot(mission.tailwindMps, mission.crosswindMps);
 
-  if (elapsedSeconds > maxDurationSeconds) {
-    reasons.push("Zielhoehe wird nicht innerhalb der Missionszeit erreicht.");
-  }
   if (
     input.glider &&
     mission.deliveryTimeMaxMin > 0 &&

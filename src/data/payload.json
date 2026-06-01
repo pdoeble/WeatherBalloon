@@ -1,0 +1,686 @@
+{
+  "metadata": {
+    "datasetName": "munition_physical_catalog_scalar_non_operational",
+    "version": "0.2.0",
+    "date": "2026-06-01",
+    "language": "de",
+    "purpose": "OSINT-/UXO-Dokumentation, Schadensanalyse und Forschung; nicht als Einsatz- oder Auswahlsystem.",
+    "safetyScope": {
+      "included": [
+        "representative scalar mass values",
+        "representative scalar dimensions where public sources support them",
+        "explosive fill mass where public sources support it",
+        "high-level effect mechanism",
+        "high-level fuze function class only"
+      ],
+      "excluded": [
+        "target effectiveness scores",
+        "lethality/destruction scoring",
+        "arming distances",
+        "timing delays",
+        "fuze model implementation details",
+        "deployment, modification, integration or employment guidance"
+      ]
+    },
+    "scalarPolicy": {
+      "rule": "Use a concrete public-source value when available. If a source gives a range, use a rounded midpoint or a manufacturer-listed nominal value and mark derivedFromRange=true. If not well supported, use null rather than inventing a scalar.",
+      "units": {
+        "massKg": "kg",
+        "lengthMm": "mm",
+        "diameterMm": "mm",
+        "widthMm": "mm",
+        "heightMm": "mm",
+        "explosiveFillKg": "kg"
+      }
+    }
+  },
+  "sources": {
+    "bulcomer_io30_vog17m": {
+      "name": "Bulcomer KS - 30mm Round IO-30 (VOG-17M)",
+      "url": "https://bulcomersks.com/military-products/ammunition/under-barrel-revolver-grenade-ammunitions/30mm-round-io-30-vog-17m/"
+    },
+    "arcon_30mm_rhv_hef": {
+      "name": "Arcon Consult - 30 mm RHV-HEF round",
+      "url": "https://arconconsult.net/rounds-for-grenade-launchers/30-mm-rhv-hef-round-with-high-explosive-fragmentation-grenade-he-frag-for-automatic-grenade-launchers-ags-17-ag-17a-ags-30-and-agl-30m/"
+    },
+    "bulcomer_vog25": {
+      "name": "Bulcomer KS - 40mm Round VOG-25",
+      "url": "https://bulcomersks.com/military-products/ammunition/under-barrel-revolver-grenade-ammunitions/40mm-round-vog-25/"
+    },
+    "dockery_m433": {
+      "name": "Dockery Armory - 40x46mm M433 HEDP",
+      "url": "https://dockeryarmory.com/40x46mm-m433-high-explosive-dual-purpose/"
+    },
+    "dockery_m406": {
+      "name": "Dockery Armory - 40x46mm M406 HE",
+      "url": "https://dockeryarmory.com/40x46mm-m406-high-explosive/"
+    },
+    "wikipedia_rgd5": {
+      "name": "Wikipedia - RGD-5",
+      "url": "https://en.wikipedia.org/wiki/RGD-5"
+    },
+    "ww2db_f1": {
+      "name": "WW2DB - F1 Grenade",
+      "url": "https://ww2db.com/weapon.php?q=331"
+    },
+    "m67_pdf": {
+      "name": "M67 public specification PDF",
+      "url": "https://www.militia.info/info/m67.pdf"
+    },
+    "dewiki_dm51": {
+      "name": "German Wikipedia - DM51",
+      "url": "https://de.wikipedia.org/wiki/DM51"
+    },
+    "armedconflicts_rkg3": {
+      "name": "ArmedConflicts - RKG-3/3M",
+      "url": "https://www.armedconflicts.com/SOV-RKG-3-3M-t40760"
+    },
+    "globalsecurity_rpg7": {
+      "name": "GlobalSecurity - RPG-7 specifications",
+      "url": "https://www.globalsecurity.org/military/world/russia/rpg-7-specs.htm"
+    },
+    "arcon_pg7vl": {
+      "name": "Arcon Partners - 40 mm PG-7VL round",
+      "url": "https://arconpartners.net/products/ammunition/grenade-launchers/40-mm-pg-7vl-round-with-high-explosive-anti-tank-grenade-pg-7l-heat-for-40-mm-hand-grenade-launcher-rpg-7v/"
+    },
+    "arcon_og7v": {
+      "name": "Arcon Consult - 40 mm OG-7V round",
+      "url": "https://arconconsult.net/rounds-for-rpg/40-mm-og-7v-round-with-high-explosive-fragmentation-grenade-og-7-for-40-mm-hand-grenade-launcher-rpg-7v/"
+    },
+    "general_equipment_rpg7": {
+      "name": "General Equipment - RPG-7 brochure",
+      "url": "https://www.generalequipment.info/Ref%201224%20Brochure%20RPG-7.pdf"
+    },
+    "arcon_60mm_he": {
+      "name": "Arcon Partners - 60 mm HE mortar bomb",
+      "url": "https://arconpartners.net/products/ammunition/mortar-bombs/645-2/"
+    },
+    "armaco_82mm_vo832du": {
+      "name": "Armaco - 82 mm Mortar Round VO-832DU",
+      "url": "https://www.armaco.bg/en/product/mortar-bombs-c19/82mm-mortar-rounds-p473"
+    },
+    "arcon_120mm_of843b": {
+      "name": "Arcon Consult - 120 mm OF-843B HE mortar bomb",
+      "url": "https://arconconsult.net/mortar-bombs/120-mm-of-843b-high-explosive-mortar-bomb-he-for-120-mm-smooth-bore-mortars/"
+    },
+    "wikipedia_spg9": {
+      "name": "Wikipedia - SPG-9 projectile table",
+      "url": "https://en.wikipedia.org/wiki/SPG-9"
+    },
+    "arcon_30x165_he_t": {
+      "name": "Arcon Consult - 30 x 165 mm HE-T",
+      "url": "https://arconconsult.net/medium-caliber/30-x-165-mm-round-with-high-explosive-tracer-projectile-he-t-for-30-mm-automatic-guns-2a42-2a72-and-2a38m/"
+    },
+    "arcon_23x152_hei_t": {
+      "name": "Arcon Consult - 23 x 152 mm HEI-T",
+      "url": "https://arconconsult.net/medium-caliber/23-x-152-mm-round-with-high-explosive-incendiary-tracer-projectile-hei-t-for-23-mm-anti-aircraft-guns-zu-23-2-2a13-and-zsu-23-4/"
+    },
+    "wikipedia_tm62": {
+      "name": "Wikipedia - TM-62",
+      "url": "https://en.wikipedia.org/wiki/TM-62"
+    },
+    "jca_mon50": {
+      "name": "APC/JCA - MON-50 mine sample",
+      "url": "https://www.jca.apc.org/banmines/materials/photograph/land%20mine%20sample/MON50.html"
+    },
+    "sappers_ptm1": {
+      "name": "Sappers handbook - PTM-1/PTM1-G",
+      "url": "https://sappers.com.ua/en/handbook/mines/anti-tank-anti-track/ptm-1-ptm1-g"
+    },
+    "defenceua_steel_hornets_800g": {
+      "name": "Defence-UA - Steel Hornets shrapnel drone munition",
+      "url": "https://en.defence-ua.com/weapon_and_tech/shrapnel_drop_from_a_drone_is_the_best_choice_ukrainian_weapon_developers_could_make_video-6364.html"
+    },
+    "militarnyi_efps": {
+      "name": "Militarnyi - EFP-S armor-piercing ammunition for FPV",
+      "url": "https://militarnyi.com/en/news/ukraine-developed-new-efp-s-armor-piercing-ammunition-for-fpv/"
+    },
+    "gichd_ukraine_guide": {
+      "name": "GICHD Explosive Ordnance Guide for Ukraine, third edition",
+      "url": "https://www.gichd.org/fileadmin/user_upload/Explosive_Ordnance_Guide_for_Ukraine__GICHD___Third_Edition.pdf"
+    }
+  },
+  "effectMechanismLegend": {
+    "he_fragmentation": "High explosive fragmentation",
+    "he_blast_fragmentation": "High explosive blast plus fragmentation",
+    "hedp_fragmentation_shaped_charge": "Dual-purpose fragmentation and shaped-charge effect",
+    "shaped_charge_heat": "High explosive anti-tank shaped charge",
+    "tandem_shaped_charge_heat": "Tandem shaped charge",
+    "thermobaric_blast": "Thermobaric blast/incendiary effect",
+    "hei": "High explosive incendiary",
+    "directional_fragmentation": "Directional fragmentation",
+    "blast_mine": "Blast mine effect",
+    "efp": "Explosively formed projectile / platter-charge class"
+  },
+  "items": [
+    {
+      "id": "io30-vog17m",
+      "name": "IO-30 / VOG-17M",
+      "category": "automatic_grenade_launcher_round",
+      "caliberMm": 30,
+      "massKg": 0.35,
+      "massBasis": "complete round, representative manufacturer value",
+      "lengthMm": 132.0,
+      "diameterMm": 30.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.032,
+      "effectMechanism": "he_fragmentation",
+      "fuzeFunctionClass": "impact_self_destruct_high_level_only",
+      "sourceRefs": [
+        "bulcomer_io30_vog17m",
+        "arcon_30mm_rhv_hef"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": false
+    },
+    {
+      "id": "vog25",
+      "name": "VOG-25",
+      "category": "underbarrel_grenade_launcher_round",
+      "caliberMm": 40,
+      "massKg": 0.25,
+      "massBasis": "complete round",
+      "lengthMm": 102.6,
+      "diameterMm": 40.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.048,
+      "effectMechanism": "he_fragmentation",
+      "fuzeFunctionClass": "impact_self_destruct_high_level_only",
+      "sourceRefs": [
+        "bulcomer_vog25"
+      ],
+      "dataQuality": "high",
+      "derivedFromRange": false
+    },
+    {
+      "id": "m433-40x46-hedp",
+      "name": "M433 HEDP 40x46 mm",
+      "category": "low_velocity_grenade_launcher_round",
+      "caliberMm": 40,
+      "massKg": 0.23,
+      "massBasis": "complete round",
+      "lengthMm": 103.0,
+      "diameterMm": 41.15,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.045,
+      "effectMechanism": "hedp_fragmentation_shaped_charge",
+      "fuzeFunctionClass": "impact_high_level_only",
+      "sourceRefs": [
+        "dockery_m433"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": false
+    },
+    {
+      "id": "m406-40x46-he",
+      "name": "M406 HE 40x46 mm",
+      "category": "low_velocity_grenade_launcher_round",
+      "caliberMm": 40,
+      "massKg": 0.228,
+      "massBasis": "complete round",
+      "lengthMm": 99.0,
+      "diameterMm": 41.15,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.032,
+      "effectMechanism": "he_fragmentation",
+      "fuzeFunctionClass": "impact_high_level_only",
+      "sourceRefs": [
+        "dockery_m406"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": false
+    },
+    {
+      "id": "rgd5",
+      "name": "RGD-5",
+      "category": "hand_grenade",
+      "caliberMm": null,
+      "massKg": 0.31,
+      "massBasis": "grenade with fuze",
+      "lengthMm": 114.0,
+      "diameterMm": 58.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.11,
+      "effectMechanism": "he_fragmentation",
+      "fuzeFunctionClass": "time_delay_high_level_only",
+      "sourceRefs": [
+        "wikipedia_rgd5"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": false
+    },
+    {
+      "id": "f1-limonka",
+      "name": "F-1 / Limonka",
+      "category": "hand_grenade",
+      "caliberMm": null,
+      "massKg": 0.6,
+      "massBasis": "grenade with fuze",
+      "lengthMm": 130.0,
+      "diameterMm": 55.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.06,
+      "effectMechanism": "he_fragmentation",
+      "fuzeFunctionClass": "time_delay_high_level_only",
+      "sourceRefs": [
+        "ww2db_f1"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": false
+    },
+    {
+      "id": "m67",
+      "name": "M67",
+      "category": "hand_grenade",
+      "caliberMm": null,
+      "massKg": 0.397,
+      "massBasis": "grenade with fuze",
+      "lengthMm": 90.0,
+      "diameterMm": 64.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.18,
+      "effectMechanism": "he_fragmentation",
+      "fuzeFunctionClass": "time_delay_high_level_only",
+      "sourceRefs": [
+        "m67_pdf"
+      ],
+      "dataQuality": "high",
+      "derivedFromRange": false
+    },
+    {
+      "id": "dm51-defensive",
+      "name": "DM51 defensive fragmentation configuration",
+      "category": "hand_grenade",
+      "caliberMm": null,
+      "massKg": 0.43,
+      "massBasis": "defensive configuration with fragmentation sleeve",
+      "lengthMm": 107.0,
+      "diameterMm": 57.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.06,
+      "effectMechanism": "he_fragmentation",
+      "fuzeFunctionClass": "time_delay_high_level_only",
+      "sourceRefs": [
+        "dewiki_dm51"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": false
+    },
+    {
+      "id": "rkg3",
+      "name": "RKG-3 / RKG-3M",
+      "category": "anti_tank_hand_grenade",
+      "caliberMm": null,
+      "massKg": 1.07,
+      "massBasis": "grenade with igniter",
+      "lengthMm": 362.0,
+      "diameterMm": 55.6,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.567,
+      "effectMechanism": "shaped_charge_heat",
+      "fuzeFunctionClass": "impact_high_level_only",
+      "sourceRefs": [
+        "armedconflicts_rkg3"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": false
+    },
+    {
+      "id": "pg7v",
+      "name": "PG-7V",
+      "category": "rpg_round",
+      "caliberMm": 85,
+      "massKg": 2.2,
+      "massBasis": "complete round",
+      "lengthMm": 925.0,
+      "diameterMm": 85.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": null,
+      "effectMechanism": "shaped_charge_heat",
+      "fuzeFunctionClass": "impact_high_level_only",
+      "sourceRefs": [
+        "globalsecurity_rpg7"
+      ],
+      "dataQuality": "low",
+      "derivedFromRange": false
+    },
+    {
+      "id": "pg7vl-pg7l",
+      "name": "PG-7VL / PG-7L",
+      "category": "rpg_round",
+      "caliberMm": 93,
+      "massKg": 2.6,
+      "massBasis": "complete round",
+      "lengthMm": 982.0,
+      "diameterMm": 93.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": null,
+      "effectMechanism": "shaped_charge_heat",
+      "fuzeFunctionClass": "impact_high_level_only",
+      "sourceRefs": [
+        "arcon_pg7vl",
+        "globalsecurity_rpg7"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": true,
+      "derivationNote": "lengthMm is rounded midpoint of published 975-989 mm range"
+    },
+    {
+      "id": "pg7vr",
+      "name": "PG-7VR",
+      "category": "rpg_round",
+      "caliberMm": 105,
+      "massKg": 4.5,
+      "massBasis": "complete round",
+      "lengthMm": 1306.0,
+      "diameterMm": 105.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": null,
+      "effectMechanism": "tandem_shaped_charge_heat",
+      "fuzeFunctionClass": "impact_high_level_only",
+      "sourceRefs": [
+        "globalsecurity_rpg7",
+        "general_equipment_rpg7"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": false
+    },
+    {
+      "id": "og7v-og7",
+      "name": "OG-7V / OG-7",
+      "category": "rpg_fragmentation_round",
+      "caliberMm": 40,
+      "massKg": 1.75,
+      "massBasis": "complete round",
+      "lengthMm": 595.0,
+      "diameterMm": 40.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.35,
+      "effectMechanism": "he_fragmentation",
+      "fuzeFunctionClass": "impact_high_level_only",
+      "sourceRefs": [
+        "arcon_og7v"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": false
+    },
+    {
+      "id": "tbg7v",
+      "name": "TBG-7V",
+      "category": "rpg_thermobaric_round",
+      "caliberMm": 105,
+      "massKg": 4.5,
+      "massBasis": "complete round",
+      "lengthMm": null,
+      "diameterMm": 105.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": null,
+      "effectMechanism": "thermobaric_blast",
+      "fuzeFunctionClass": "impact_high_level_only",
+      "sourceRefs": [
+        "general_equipment_rpg7"
+      ],
+      "dataQuality": "low",
+      "derivedFromRange": false
+    },
+    {
+      "id": "60mm-he-mortar-ar-m60",
+      "name": "60 mm HE mortar bomb AR-M60-class",
+      "category": "mortar_bomb",
+      "caliberMm": 60,
+      "massKg": 1.56,
+      "massBasis": "fuzed mortar bomb",
+      "lengthMm": 312.0,
+      "diameterMm": 60.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.2,
+      "effectMechanism": "he_blast_fragmentation",
+      "fuzeFunctionClass": "impact_high_level_only",
+      "sourceRefs": [
+        "arcon_60mm_he"
+      ],
+      "dataQuality": "high",
+      "derivedFromRange": false
+    },
+    {
+      "id": "82mm-vo832du",
+      "name": "82 mm VO-832DU",
+      "category": "mortar_bomb",
+      "caliberMm": 82,
+      "massKg": 3.1,
+      "massBasis": "mortar bomb",
+      "lengthMm": 330.0,
+      "diameterMm": 82.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.4,
+      "effectMechanism": "he_blast_fragmentation",
+      "fuzeFunctionClass": "impact_high_level_only",
+      "sourceRefs": [
+        "armaco_82mm_vo832du"
+      ],
+      "dataQuality": "high",
+      "derivedFromRange": false
+    },
+    {
+      "id": "120mm-of843b-he",
+      "name": "120 mm OF-843B HE mortar bomb",
+      "category": "mortar_bomb",
+      "caliberMm": 120,
+      "massKg": 16.0,
+      "massBasis": "mortar bomb",
+      "lengthMm": 674.0,
+      "diameterMm": 120.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 1.56,
+      "effectMechanism": "he_blast_fragmentation",
+      "fuzeFunctionClass": "impact_high_level_only",
+      "sourceRefs": [
+        "arcon_120mm_of843b"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": true,
+      "derivationNote": "source states length up to 674 mm; scalar set to listed maximum/nominal envelope"
+    },
+    {
+      "id": "pg9v-pg9",
+      "name": "PG-9V / PG-9",
+      "category": "spg9_recoilless_round",
+      "caliberMm": 73,
+      "massKg": 4.39,
+      "massBasis": "projectile/round as listed in SPG-9 projectile table",
+      "lengthMm": 920.0,
+      "diameterMm": 73.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.322,
+      "effectMechanism": "shaped_charge_heat",
+      "fuzeFunctionClass": "impact_high_level_only",
+      "sourceRefs": [
+        "wikipedia_spg9"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": false
+    },
+    {
+      "id": "og9v-og9",
+      "name": "OG-9V / OG-9",
+      "category": "spg9_recoilless_round",
+      "caliberMm": 73,
+      "massKg": 5.35,
+      "massBasis": "projectile/round as listed in SPG-9 projectile table",
+      "lengthMm": 1062.0,
+      "diameterMm": 73.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.735,
+      "effectMechanism": "he_fragmentation",
+      "fuzeFunctionClass": "impact_high_level_only",
+      "sourceRefs": [
+        "wikipedia_spg9"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": false
+    },
+    {
+      "id": "30x165-he-t-2a42",
+      "name": "30 x 165 mm HE-T for 2A42/2A72/2A38M",
+      "category": "cannon_round",
+      "caliberMm": 30,
+      "massKg": 0.835,
+      "massBasis": "complete cartridge",
+      "projectileMassKg": 0.385,
+      "lengthMm": 290.1,
+      "diameterMm": 30.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.0115,
+      "effectMechanism": "he_fragmentation",
+      "fuzeFunctionClass": "impact_self_destruct_high_level_only",
+      "sourceRefs": [
+        "arcon_30x165_he_t"
+      ],
+      "dataQuality": "high",
+      "derivedFromRange": true,
+      "derivationNote": "lengthMm is midpoint of published 288.45-291.84 mm range"
+    },
+    {
+      "id": "23x152-hei-t",
+      "name": "23 x 152 mm HEI-T for ZU-23-2/ZSU-23-4",
+      "category": "cannon_round",
+      "caliberMm": 23,
+      "massKg": 0.45,
+      "massBasis": "complete cartridge",
+      "projectileMassKg": 0.1885,
+      "lengthMm": 235.7,
+      "diameterMm": 23.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": 0.0132,
+      "effectMechanism": "hei",
+      "fuzeFunctionClass": "impact_self_destruct_high_level_only",
+      "sourceRefs": [
+        "arcon_23x152_hei_t"
+      ],
+      "dataQuality": "high",
+      "derivedFromRange": true,
+      "derivationNote": "lengthMm is midpoint of published 234.28-237.12 mm range"
+    },
+    {
+      "id": "tm62m",
+      "name": "TM-62M",
+      "category": "anti_vehicle_mine",
+      "caliberMm": null,
+      "massKg": 9.5,
+      "massBasis": "mine with fuze, representative TM-62M value",
+      "lengthMm": null,
+      "diameterMm": 320.0,
+      "widthMm": null,
+      "heightMm": 128.0,
+      "explosiveFillKg": 7.5,
+      "effectMechanism": "blast_mine",
+      "fuzeFunctionClass": "pressure_high_level_only",
+      "sourceRefs": [
+        "wikipedia_tm62"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": false
+    },
+    {
+      "id": "mon50",
+      "name": "MON-50",
+      "category": "directional_fragmentation_mine",
+      "caliberMm": null,
+      "massKg": 2.0,
+      "massBasis": "mine body",
+      "lengthMm": 220.0,
+      "diameterMm": null,
+      "widthMm": 62.0,
+      "heightMm": 146.0,
+      "explosiveFillKg": 0.708,
+      "effectMechanism": "directional_fragmentation",
+      "fuzeFunctionClass": "command_or_trip_high_level_only",
+      "sourceRefs": [
+        "jca_mon50"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": false
+    },
+    {
+      "id": "ptm1",
+      "name": "PTM-1 / PTM-1G",
+      "category": "scatterable_anti_vehicle_mine",
+      "caliberMm": null,
+      "massKg": 1.6,
+      "massBasis": "mine",
+      "lengthMm": 337.0,
+      "diameterMm": null,
+      "widthMm": 70.0,
+      "heightMm": null,
+      "explosiveFillKg": 1.1,
+      "effectMechanism": "blast_mine",
+      "fuzeFunctionClass": "pressure_self_destruct_high_level_only",
+      "sourceRefs": [
+        "sappers_ptm1"
+      ],
+      "dataQuality": "medium",
+      "derivedFromRange": false
+    },
+    {
+      "id": "steel-hornets-shrapnel-800g",
+      "name": "Steel Hornets 800 g shrapnel drone munition",
+      "category": "dedicated_drone_munition",
+      "caliberMm": null,
+      "massKg": 0.8,
+      "massBasis": "fully assembled munition as reported",
+      "lengthMm": null,
+      "diameterMm": 63.0,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": null,
+      "effectMechanism": "he_fragmentation",
+      "fuzeFunctionClass": "impact_high_level_only",
+      "sourceRefs": [
+        "defenceua_steel_hornets_800g"
+      ],
+      "dataQuality": "low",
+      "derivedFromRange": false
+    },
+    {
+      "id": "efp-s-fpv",
+      "name": "EFP-S FPV munition",
+      "category": "dedicated_drone_munition",
+      "caliberMm": null,
+      "massKg": 1.0,
+      "massBasis": "munition as reported",
+      "lengthMm": null,
+      "diameterMm": null,
+      "widthMm": null,
+      "heightMm": null,
+      "explosiveFillKg": null,
+      "effectMechanism": "efp",
+      "fuzeFunctionClass": "not_included",
+      "sourceRefs": [
+        "militarnyi_efps"
+      ],
+      "dataQuality": "low",
+      "derivedFromRange": false
+    }
+  ]
+}

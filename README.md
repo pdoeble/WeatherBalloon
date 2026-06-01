@@ -57,6 +57,7 @@ Die rechte Seite ist in Tabs gegliedert:
 - `Ergebnis`: Kostenminimum, Flugprofil, Kostenbreakdown und Kandidatenrangliste.
 - `Berechnung`: gerenderte Formeln, Zwischenschritte und Hoehensamples des besten Setups.
 - `Modelle`: Missionsannahmen, Konstanten, Atmosphaere, Gas-, Material- und Ballonmodelle.
+- `Quellen`: interaktiver Quellenplot der Ballonmodelle mit waehlbaren Achsen, Punktgroesse, Punktfarbe und Kosten-Isolinien.
 - `Validierung`: Plausibilitaetschecks, Grenzen des Ansatzes und abgelehnte Kandidaten.
 
 Ruecken- und Seitenwind sind Missionsparameter. Sie werden als konstante horizontale Windkomponenten interpretiert und ergeben eine Driftabschaetzung aus der simulierten Flugzeit.
@@ -73,6 +74,7 @@ Das aktuelle Simulationsmodell ist ein nachvollziehbares Engineering-Modell fuer
 
 - Wind, Ballonelastizitaet, Temperaturdifferenz zwischen Gas und Umgebung sowie Hersteller-Toleranzen werden vereinfacht.
 - Die Kostenoptimierung sucht ueber diskrete Ballon-, Material- und Gasmodelle und bestimmt pro Kombination die kleinste ausreichend schnelle Fuellmenge.
+- ISO-Referenzballons verwenden Norm-Mindestwerte und geschaetzte Marktpreise; direkte Shoppreise sind in den Quellenmetadaten markiert.
 - Zulassung, Flugsicherung, Tracking, Fallschirm und Nutzlastintegration sind noch nicht als harte Constraints modelliert.
 
 Weitere Details stehen im versionierten Wiki unter `wiki/`.

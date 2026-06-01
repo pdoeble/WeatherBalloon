@@ -443,10 +443,11 @@ export const defaultCatalog: ModelCatalog = {
 };
 
 export const defaultMission: MissionParameters = {
-  payloadKg: 0.5,
+  selectedPayloadId: "m67",
+  payloadKg: 0.397,
   targetAltitudeM: 25_000,
   maxDurationMin: 150,
-  riggingMassKg: 0.2,
+  riggingMassPct: 8,
   safetyMarginPct: 10,
   tailwindMps: 0,
   crosswindMps: 0,
@@ -470,7 +471,7 @@ export const defaultMission: MissionParameters = {
   gliderTaperRatio: 0.45,
   gliderHeatmapMetric: "feasibility",
   atmosphereId: "isa-sea-level",
-  candidateGasIds: defaultCatalog.gases.filter((gas) => gas.ui?.recommendedForOptimizer ?? true).map((gas) => gas.id),
+  candidateGasIds: defaultCatalog.gases.map((gas) => gas.id),
   candidateMaterialIds: defaultCatalog.materials.map((material) => material.id),
   candidateBalloonIds: defaultCatalog.balloons.map((balloon) => balloon.id),
   candidateGliderIds: defaultCatalog.gliders.map((glider) => glider.id)
